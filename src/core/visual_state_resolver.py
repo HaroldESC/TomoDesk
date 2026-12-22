@@ -1,7 +1,8 @@
 """VisualStateResolver: traduce eventos y estado del agente a intenciones visuales.
 
-No conoce sprites ni clips: solo combina tres fuentes por prioridad
-(agente > contexto > idle) y devuelve un :class:`VisualIntent`.
+No conoce sprites ni clips: solo combina cuatro fuentes por prioridad
+(agente > evento de sistema > contexto > idle) y devuelve un
+:class:`VisualIntent`.
 """
 
 from dataclasses import dataclass
@@ -28,12 +29,70 @@ class VisualStateResolver:
     def __init__(self, context_manager=None):
         self._context = context_manager
         self._agent_intent: Optional[VisualIntent] = None
+        self._system_intent: Optional[VisualIntent] = None
+        self._system_once: bool = False
         self._base: Optional[IntentRequest] = None
         self._transient: Optional[IntentRequest] = None
 
     def set_agent_intent(self, intent: Optional[VisualIntent]) -> None:
         """Fija el intent de alta prioridad del agente (``None`` lo libera)."""
         self._agent_intent = normalize_intent(intent)
+
+    def set_system_intent(self, intent) -> bool:
+        """Fija un evento de sistema persistente (loop/held).
+
+        Normaliza el intent; si no es válido devuelve ``False`` sin cambiar el
+        evento actual. Reemplaza cualquier evento de sistema previo y lo marca
+        como no one-shot.
+        """
+        normalized = normalize_intent(intent)
+        if normalized is None:
+            return False
+        self._system_intent = normalized
+        self._system_once = False
+        return True
+
+    def trigger_system_intent(self, intent) -> bool:
+        """Dispara un evento de sistema one-shot.
+
+        Normaliza el intent; si no es válido devuelve ``False`` sin cambiar el
+        evento actual. Reemplaza el evento de sistema previo y lo marca como
+        one-shot.
+        """
+        normalized = normalize_intent(intent)
+        if normalized is None:
+            return False
+        self._system_intent = normalized
+        self._system_once = True
+        return True
+
+    def clear_system_intent(self, intent=None) -> None:
+        """Limpia el evento de sistema actual.
+
+        Sin argumento limpia siempre. Si se pasa un intent, solo limpia cuando
+        coincide con el actual (normalizado). Los valores inválidos se ignoran
+        sin lanzar errores.
+        """
+        if intent is None:
+            self._system_intent = None
+            self._system_once = False
+            return
+        normalized = normalize_intent(intent)
+        if normalized is None:
+            return
+        if self._system_intent == normalized:
+            self._system_intent = None
+            self._system_once = False
+
+    @property
+    def system_intent(self) -> Optional[VisualIntent]:
+        """Evento de sistema vigente, o ``None``."""
+        return self._system_intent
+
+    @property
+    def system_is_once(self) -> bool:
+        """Indica si el evento de sistema vigente es one-shot."""
+        return self._system_once and self._system_intent is not None
 
     def push_event(self, event: str, payload: Optional[dict] = None) -> None:
         """Alimenta un evento de sistema/app al resolver vía los Context Packs."""
@@ -60,7 +119,12 @@ class VisualStateResolver:
     def resolve(self, emotion_state: Optional[dict] = None) -> VisualIntent:
         """Devuelve la intención visual vigente según prioridad."""
         if self._agent_intent is not None:
+            if self._system_intent is not None and self._system_once:
+                self._system_intent = None
+                self._system_once = False
             return self._agent_intent
+        if self._system_intent is not None:
+            return self._system_intent
         if self._transient is not None and (
             self._base is None or self._transient.priority >= self._base.priority
         ):

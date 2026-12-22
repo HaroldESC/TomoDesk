@@ -238,3 +238,70 @@ class TestTransitions:
         ctrl.force_intent(VisualIntent.TALKING)
         assert ctrl._transition_frames is None
         assert ctrl.current_clip_name == "talking"
+
+
+class TestSupportsIntent:
+    def test_supports_directly_mapped_intent(self):
+        ctrl = _make_controller()
+        assert ctrl.supports_intent(VisualIntent.TALKING) is True
+        assert ctrl.supports_intent("TALKING") is True
+        assert ctrl.supports_intent("talking") is True
+
+    def test_unmapped_intent_not_supported_even_with_idle_fallback(self):
+        ctrl = _make_controller()
+        assert ctrl.supports_intent(VisualIntent.SITTING_MOVE) is False
+        assert ctrl.request_intent(VisualIntent.SITTING_MOVE) is True
+        assert ctrl.current_clip_name == "idle"
+
+    def test_mapped_clip_without_frames_not_supported(self):
+        clips = _base_clips()
+        clips["move"] = _clip("move")
+        intent_map = _base_intent_map()
+        intent_map[VisualIntent.SITTING_MOVE.value] = "move"
+        pack = _pack(intent_map, clips=clips)
+        ctrl = AnimationController(pack, _frames(_base_clips()))
+        assert ctrl.supports_intent(VisualIntent.SITTING_MOVE) is False
+
+    def test_mapped_clip_missing_from_clips_not_supported(self):
+        intent_map = _base_intent_map()
+        intent_map[VisualIntent.SITTING_MOVE.value] = "ghost"
+        ctrl = _make_controller(intent_map=intent_map)
+        assert ctrl.supports_intent(VisualIntent.SITTING_MOVE) is False
+
+    def test_invalid_intent_type_not_supported(self):
+        ctrl = _make_controller()
+        assert ctrl.supports_intent(None) is False
+        assert ctrl.supports_intent(42) is False
+
+
+class TestOnceCompletions:
+    def test_once_with_return_to_increments(self):
+        ctrl = _make_controller()
+        assert ctrl.once_completions == 0
+        ctrl.request_intent(VisualIntent.CELEBRATE)
+        ctrl.update(160)
+        assert ctrl.once_completions == 0
+        ctrl.update(160)
+        assert ctrl.once_completions == 1
+        assert ctrl.current_clip_name == "idle"
+
+    def test_once_without_return_to_increments_and_holds(self):
+        clips = _base_clips()
+        clips["landed"] = _clip("landed", mode="once", durations=(100, 100))
+        intent_map = _base_intent_map()
+        intent_map[VisualIntent.SITTING_LANDED.value] = "landed"
+        ctrl = _make_controller(intent_map=intent_map, clips=clips)
+        ctrl.request_intent(VisualIntent.SITTING_LANDED)
+        ctrl.update(110)
+        assert ctrl.once_completions == 0
+        ctrl.update(110)
+        assert ctrl.once_completions == 1
+        assert ctrl.current_clip_name == "landed"
+        assert ctrl.current_frame_index == 1
+
+    def test_loop_does_not_increment_once_completions(self):
+        ctrl = _make_controller()
+        ctrl.request_intent(VisualIntent.TALKING)
+        for _ in range(5):
+            ctrl.update(110)
+        assert ctrl.once_completions == 0

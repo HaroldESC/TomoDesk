@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 
 from PySide6.QtGui import QPixmap
 
-from src.core.intents import VisualIntent
+from src.core.intents import VisualIntent, normalize_intent
 from src.gui.sprites.sprite_models import AnimationClip, ClipFrame, SpritePackData
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ class AnimationController:
         self._queued_intent: Optional[str] = None
         self._queued_emotion: Optional[dict] = None
         self._base_speed: float = 1.0
+        self._once_completions: int = 0
 
         self._overlay_clip: Optional[AnimationClip] = None
         self._overlay_frame_index: int = 0
@@ -47,6 +48,25 @@ class AnimationController:
         self._select_initial()
 
     # ── Resolución de intents ────────────────────────────────────────────
+
+    def supports_intent(self, intent) -> bool:
+        """Indica si ``intent`` tiene un clip propio en el pack activo.
+
+        Acepta un :class:`VisualIntent` o una cadena. Solo devuelve ``True``
+        cuando ``intent_map`` mapea directamente el intent a un clip existente
+        con frames cargados; no cuenta el fallback genérico a IDLE.
+        """
+        if isinstance(intent, VisualIntent):
+            key = intent.value
+        elif isinstance(intent, str):
+            normalized = normalize_intent(intent)
+            key = normalized.value if normalized is not None else intent
+        else:
+            return False
+        clip_name = self._pack.intent_map.get(key)
+        if not clip_name or clip_name not in self._pack.clips:
+            return False
+        return bool(self._frames.get(clip_name))
 
     def _resolve_clip(self, intent: str) -> str:
         clip = self._pack.intent_map.get(intent)
@@ -263,6 +283,7 @@ class AnimationController:
         self.current_frame_index += 1
         if self.current_frame_index >= len(frames):
             if clip.mode == "once":
+                self._once_completions += 1
                 if clip.return_to:
                     self.request_intent(clip.return_to)
                     return
@@ -272,6 +293,16 @@ class AnimationController:
             else:
                 self.current_frame_index = 0
         self._check_queued()
+
+    def discard_queued_intent(self, intent=None) -> None:
+        """Descarta la intención encolada (o solo si coincide con ``intent``)."""
+        if intent is not None:
+            if isinstance(intent, VisualIntent):
+                intent = intent.value
+            if self._queued_intent != intent:
+                return
+        self._queued_intent = None
+        self._queued_emotion = None
 
     def _check_queued(self):
         if self._queued_intent is not None:
@@ -337,3 +368,8 @@ class AnimationController:
 
     def set_speed(self, multiplier: float):
         self._base_speed = max(0.01, multiplier)
+
+    @property
+    def once_completions(self) -> int:
+        """Número total de clips en modo ``once`` que han llegado al final."""
+        return self._once_completions

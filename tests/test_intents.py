@@ -10,7 +10,7 @@ from src.core.intents import (
 
 class TestVisualIntent:
     def test_official_catalog_size(self):
-        assert len(OFFICIAL_INTENTS) == 16
+        assert len(OFFICIAL_INTENTS) == 19
 
     def test_idle_is_default_first(self):
         assert VisualIntent.IDLE == "IDLE"
@@ -19,7 +19,8 @@ class TestVisualIntent:
         for name in ("IDLE", "TALKING", "LISTENING", "THINKING", "SLEEPING",
                      "CELEBRATE", "SURPRISED", "CONFUSED", "WORKING_CODE",
                      "WORKING_ART", "READING", "WRITING", "GAMING", "WAITING",
-                     "LOOKING", "NOTIFICATION"):
+                     "LOOKING", "NOTIFICATION", "SITTING_MOVE",
+                     "SITTING_LANDED", "SITTING_FALLBACK"):
             assert name in OFFICIAL_INTENTS
 
 
@@ -35,6 +36,11 @@ class TestNormalizeIntent:
 
     def test_mixed_case_and_spaces(self):
         assert normalize_intent(" Working_Code ") is VisualIntent.WORKING_CODE
+
+    def test_sitting_intents_normalization(self):
+        assert normalize_intent("sitting_move") is VisualIntent.SITTING_MOVE
+        assert normalize_intent(" SITTING_LANDED ") is VisualIntent.SITTING_LANDED
+        assert normalize_intent("Sitting_Fallback") is VisualIntent.SITTING_FALLBACK
 
     def test_unknown_returns_none(self):
         assert normalize_intent("dancing") is None

@@ -3,6 +3,7 @@ import logging
 from PySide6.QtCore import QPoint, QTimer, QPropertyAnimation, QEasingCurve, QRect
 from PySide6.QtGui import QGuiApplication
 
+from src.core.intents import VisualIntent
 from src.system.window_manager import WindowManager
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,8 @@ class WindowSittingController:
         self._suppressed = False
         self._anim = None
         self._animating = False
+        self._anim_token = 0
+        self._pending_landing = None
         self._drag_pause = False
         self._drag_token = 0
         self._last_pos = None
@@ -88,13 +91,15 @@ class WindowSittingController:
             return
         if target:
             pos = self._compute_sitting_position(target)
+            landing = VisualIntent.SITTING_LANDED
             logger.debug("sitting mode=%s target=%r -> (%s, %s)",
                          self.target_mode, target.get("title"), pos["x"], pos["y"])
         else:
             pos = self._fallback_point(anchor)
+            landing = VisualIntent.SITTING_FALLBACK
             logger.debug("sitting mode=%s -> fallback (%s, %s)",
                          self.target_mode, pos["x"], pos["y"])
-        self._move_to(pos)
+        self._move_to(pos, landing)
 
     def pause_on_drag(self):
         # Invalidar la posición cacheada para que, al reanudar, el overlay
@@ -102,6 +107,10 @@ class WindowSittingController:
         self._last_pos = None
         self._drag_pause = True
         self._drag_token += 1
+        # Cancelar cualquier llegada pendiente sin detener la geometría.
+        self._anim_token += 1
+        self._pending_landing = None
+        self._notify_sprite("clear_system_intent", VisualIntent.SITTING_MOVE)
         token = self._drag_token
         QTimer.singleShot(
             _DRAG_PAUSE_MS,
@@ -282,11 +291,23 @@ class WindowSittingController:
 
     # ── Animation ────────────────────────────────────────────────────────────
 
-    def _move_to(self, pos):
+    def _notify_sprite(self, method_name: str, *args) -> None:
+        """Llama a un método del sprite sin romper si no existe o falla."""
+        sprite = self.sprite
+        if sprite is None:
+            return
+        try:
+            method = getattr(sprite, method_name, None)
+            if callable(method):
+                method(*args)
+        except Exception:
+            logger.debug("sprite.%s failed", method_name, exc_info=True)
+
+    def _move_to(self, pos, landing_intent=VisualIntent.SITTING_FALLBACK):
         if self._is_same_position(pos):
             return
         self._last_pos = pos
-        self._animate_to(pos)
+        self._animate_to(pos, landing_intent)
 
     def _is_same_position(self, pos) -> bool:
         if not self._last_pos:
@@ -296,30 +317,64 @@ class WindowSittingController:
             and abs(pos["y"] - self._last_pos["y"]) < _POSITION_TOLERANCE
         )
 
-    def _animate_to(self, pos):
-        self._stop_animation()
+    def _animate_to(self, pos, landing_intent=VisualIntent.SITTING_FALLBACK):
+        self._stop_animation(clear_move=False)
+        token = self._anim_token
         self._animating = True
         anim = QPropertyAnimation(self.overlay, b"geometry")
         anim.setDuration(max(1, int(self.transition_speed * 1000)))
         anim.setStartValue(self.overlay.geometry())
         anim.setEndValue(QRect(pos["x"], pos["y"], self.overlay.width(), self.overlay.height()))
         anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.finished.connect(self._on_anim_finished)
+        anim.finished.connect(
+            lambda t=token, a=anim: self._on_anim_finished(t, a)
+        )
         self._anim = anim
+        if not self.enabled or self._drag_pause:
+            self._pending_landing = None
+        else:
+            self._pending_landing = landing_intent
+            self._notify_sprite(
+                "start_system_intent", VisualIntent.SITTING_MOVE
+            )
         anim.start()
 
-    def _stop_animation(self):
+    def _stop_animation(self, clear_move: bool = True):
+        self._anim_token += 1
+        self._pending_landing = None
         if self._anim is not None:
-            self._anim.stop()
+            anim = self._anim
             self._anim = None
+            anim.stop()
         self._animating = False
+        if clear_move:
+            self._notify_sprite(
+                "clear_system_intent", VisualIntent.SITTING_MOVE
+            )
 
-    def _on_anim_finished(self):
+    def _on_anim_finished(self, token=None, anim=None):
+        if token is None and anim is None:
+            current = True
+        else:
+            if anim is not self._anim:
+                return
+            current = token == self._anim_token
         self._anim = None
         self._animating = False
+        if not current:
+            self._pending_landing = None
+            return
+        landing = self._pending_landing
+        self._pending_landing = None
+        if landing is None:
+            return
+        self._notify_sprite("clear_system_intent", VisualIntent.SITTING_MOVE)
+        if not self.enabled or self._drag_pause:
+            return
+        self._notify_sprite("trigger_system_intent", landing)
 
     def _move_to_fallback(self):
-        self._move_to(self._fallback_point())
+        self._move_to(self._fallback_point(), VisualIntent.SITTING_FALLBACK)
 
     def _resume_after_drag(self, token):
         # Ignorar temporizadores obsoletos de arrastres anteriores.

@@ -28,6 +28,9 @@ class VisualIntent(str, Enum):
     WAITING = "WAITING"
     LOOKING = "LOOKING"
     NOTIFICATION = "NOTIFICATION"
+    SITTING_MOVE = "SITTING_MOVE"
+    SITTING_LANDED = "SITTING_LANDED"
+    SITTING_FALLBACK = "SITTING_FALLBACK"
 
 
 OFFICIAL_INTENTS: FrozenSet[VisualIntent] = frozenset(VisualIntent)

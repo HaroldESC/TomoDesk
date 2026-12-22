@@ -147,3 +147,122 @@ def test_integration_with_context_pack_manager(tmp_path):
 
     resolver.set_agent_intent(VisualIntent.TALKING)
     assert resolver.resolve() == VisualIntent.TALKING
+
+
+class TestSystemIntents:
+    def test_default_system_state_empty(self):
+        resolver = VisualStateResolver()
+        assert resolver.system_intent is None
+        assert resolver.system_is_once is False
+
+    def test_set_system_intent_persistent(self):
+        resolver = VisualStateResolver()
+        assert resolver.set_system_intent("sitting_move") is True
+        assert resolver.system_intent is VisualIntent.SITTING_MOVE
+        assert resolver.system_is_once is False
+        assert resolver.resolve() is VisualIntent.SITTING_MOVE
+
+    def test_set_system_intent_invalid_keeps_previous(self):
+        resolver = VisualStateResolver()
+        resolver.set_system_intent(VisualIntent.SITTING_MOVE)
+        assert resolver.set_system_intent("DANCING") is False
+        assert resolver.system_intent is VisualIntent.SITTING_MOVE
+        assert resolver.system_is_once is False
+
+    def test_set_system_intent_replaces_one_shot(self):
+        resolver = VisualStateResolver()
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        assert resolver.system_is_once is True
+        assert resolver.set_system_intent(VisualIntent.SITTING_MOVE) is True
+        assert resolver.system_intent is VisualIntent.SITTING_MOVE
+        assert resolver.system_is_once is False
+
+    def test_trigger_system_intent_one_shot(self):
+        resolver = VisualStateResolver()
+        assert resolver.trigger_system_intent("sitting_fallback") is True
+        assert resolver.system_intent is VisualIntent.SITTING_FALLBACK
+        assert resolver.system_is_once is True
+        assert resolver.resolve() is VisualIntent.SITTING_FALLBACK
+
+    def test_trigger_system_intent_invalid_keeps_previous(self):
+        resolver = VisualStateResolver()
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        assert resolver.trigger_system_intent("DANCING") is False
+        assert resolver.system_intent is VisualIntent.SITTING_LANDED
+        assert resolver.system_is_once is True
+
+    def test_clear_system_intent_all(self):
+        resolver = VisualStateResolver()
+        resolver.set_system_intent(VisualIntent.SITTING_MOVE)
+        resolver.clear_system_intent()
+        assert resolver.system_intent is None
+        assert resolver.system_is_once is False
+        assert resolver.resolve() is VisualIntent.IDLE
+
+    def test_clear_system_intent_matching(self):
+        resolver = VisualStateResolver()
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        resolver.clear_system_intent("sitting_landed")
+        assert resolver.system_intent is None
+        assert resolver.system_is_once is False
+
+    def test_clear_system_intent_non_matching_keeps_event(self):
+        resolver = VisualStateResolver()
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        resolver.clear_system_intent(VisualIntent.SITTING_FALLBACK)
+        assert resolver.system_intent is VisualIntent.SITTING_LANDED
+        assert resolver.system_is_once is True
+
+    def test_clear_system_intent_invalid_does_not_fail(self):
+        resolver = VisualStateResolver()
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        resolver.clear_system_intent("DANCING")
+        resolver.clear_system_intent(42)
+        assert resolver.system_intent is VisualIntent.SITTING_LANDED
+
+    def test_priority_agent_over_system_over_context(self):
+        resolver = VisualStateResolver(FakeContext(_req("WORKING_CODE", priority=2)))
+        resolver.push_event("app.foreground", {"app": "Code"})
+        resolver.set_system_intent(VisualIntent.SITTING_MOVE)
+        assert resolver.resolve() is VisualIntent.SITTING_MOVE
+
+        resolver.set_agent_intent(VisualIntent.TALKING)
+        assert resolver.resolve() is VisualIntent.TALKING
+        assert resolver.system_intent is VisualIntent.SITTING_MOVE
+
+        resolver.set_agent_intent(None)
+        assert resolver.resolve() is VisualIntent.SITTING_MOVE
+
+        resolver.clear_system_intent()
+        assert resolver.resolve() is VisualIntent.WORKING_CODE
+
+    def test_system_loop_hidden_by_agent_stays_active(self):
+        resolver = VisualStateResolver()
+        resolver.set_system_intent(VisualIntent.SITTING_MOVE)
+        resolver.set_agent_intent(VisualIntent.SLEEPING)
+        assert resolver.resolve() is VisualIntent.SLEEPING
+        assert resolver.system_intent is VisualIntent.SITTING_MOVE
+        assert resolver.system_is_once is False
+        resolver.set_agent_intent(None)
+        assert resolver.resolve() is VisualIntent.SITTING_MOVE
+
+    def test_system_one_shot_discarded_when_agent_active(self):
+        resolver = VisualStateResolver(FakeContext(_req("WORKING_CODE", priority=2)))
+        resolver.push_event("app.foreground", {"app": "Code"})
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        resolver.set_agent_intent(VisualIntent.TALKING)
+        assert resolver.resolve() is VisualIntent.TALKING
+        assert resolver.system_intent is None
+        assert resolver.system_is_once is False
+        resolver.set_agent_intent(None)
+        assert resolver.resolve() is VisualIntent.WORKING_CODE
+
+    def test_system_event_wins_over_context_transient(self):
+        resolver = VisualStateResolver(FakeContext(_req("CELEBRATE", priority=5, one_shot=True)))
+        resolver.push_event("build.success", {})
+        assert resolver.resolve() is VisualIntent.CELEBRATE
+        resolver.trigger_system_intent(VisualIntent.SITTING_LANDED)
+        assert resolver.resolve() is VisualIntent.SITTING_LANDED
+        assert resolver.has_transient() is True
+        resolver.clear_system_intent()
+        assert resolver.resolve() is VisualIntent.CELEBRATE

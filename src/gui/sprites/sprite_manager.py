@@ -24,6 +24,9 @@ class SpriteManager:
         self.resolver = resolver
         self._last_emotion: Optional[dict] = None
         self._transient_played = False
+        self._system_once_active = False
+        self._system_once_base = 0
+        self._system_once_intent: Optional[VisualIntent] = None
 
         self.animation_controller: Optional[AnimationController] = None
         self._in_error = False
@@ -130,23 +133,97 @@ class SpriteManager:
                 self.animation_controller.update(dt_ms)
         self._last_tick_time = now
 
+    def _reset_system_once_tracking(self) -> None:
+        self._system_once_active = False
+        self._system_once_base = 0
+        self._system_once_intent = None
+
     def _sync_from_resolver(self):
         if self.resolver is None or self.animation_controller is None:
             return
+
+        # Ciclo de vida de eventos de sistema one-shot.
+        if self._system_once_active:
+            if (self.resolver.system_intent != self._system_once_intent
+                    or not self.resolver.system_is_once):
+                self._reset_system_once_tracking()
+            elif (self.animation_controller.once_completions
+                  > self._system_once_base):
+                self.resolver.clear_system_intent()
+                self._reset_system_once_tracking()
+
         if self.resolver.has_transient() and self._transient_played:
             if (self.animation_controller.current_intent
                     != self.resolver.transient_intent()):
                 self.resolver.clear_transient()
                 self._transient_played = False
         intent = self.resolver.resolve(self._last_emotion)
-        accepted = self.animation_controller.request_intent(intent, self._last_emotion)
+
+        # Si resolve() descartó un one-shot tapado por el agente, resetea.
+        if self._system_once_active and (
+            self.resolver.system_intent != self._system_once_intent
+            or not self.resolver.system_is_once
+        ):
+            self._reset_system_once_tracking()
+
+        accepted = self.animation_controller.request_intent(
+            intent, self._last_emotion)
         if (self.resolver.has_transient()
                 and intent == self.resolver.transient_intent() and accepted):
             self._transient_played = True
 
+        system_intent = self.resolver.system_intent
+        if (system_intent is not None and self.resolver.system_is_once
+                and intent == system_intent):
+            if accepted:
+                if not self._system_once_active:
+                    self._system_once_active = True
+                    self._system_once_base = (
+                        self.animation_controller.once_completions
+                    )
+                    self._system_once_intent = system_intent
+            else:
+                self.resolver.clear_system_intent(intent)
+                self.animation_controller.discard_queued_intent(intent)
+                self._reset_system_once_tracking()
+
     def push_event(self, event: str, payload: Optional[dict] = None):
         if self.resolver is not None:
             self.resolver.push_event(event, payload)
+
+    # ── Eventos de sistema (window-sitting, etc.) ────────────────────────
+
+    def start_system_intent(self, intent) -> bool:
+        """Activa un evento de sistema persistente si el pack tiene su clip."""
+        if self.animation_controller is None:
+            return False
+        if not self.animation_controller.supports_intent(intent):
+            return False
+        if self.resolver is not None:
+            return self.resolver.set_system_intent(intent)
+        return self.animation_controller.request_intent(intent)
+
+    def trigger_system_intent(self, intent) -> bool:
+        """Dispara un evento de sistema one-shot si el pack tiene su clip."""
+        if self.animation_controller is None:
+            return False
+        if not self.animation_controller.supports_intent(intent):
+            return False
+        if self.resolver is not None:
+            return self.resolver.trigger_system_intent(intent)
+        return self.animation_controller.request_intent(intent)
+
+    def clear_system_intent(self, intent=None) -> None:
+        """Limpia el evento de sistema vigente (opcionalmente solo si coincide)."""
+        if self.resolver is not None:
+            self.resolver.clear_system_intent(intent)
+            if self._system_once_active and (
+                self.resolver.system_intent != self._system_once_intent
+                or not self.resolver.system_is_once
+            ):
+                self._reset_system_once_tracking()
+            return
+        # Sin resolver no hay evento persistente que limpiar; no-op seguro.
 
     def set_state(self, state, emotion_state: Optional[dict] = None):
         if self._in_error:

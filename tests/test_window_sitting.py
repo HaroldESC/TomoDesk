@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import MagicMock
 
+from src.core.intents import VisualIntent
 from src.platform import WindowInfo
 from src.system.window_manager import WindowManager
 
@@ -566,3 +567,218 @@ class TestWindowSittingController:
         controller.config["enabled"] = False
         controller._refresh_config()
         assert controller.enabled is False
+
+    # ── Window-sitting sprite events ─────────────────────────────────────────
+
+    def test_update_target_emits_sitting_move(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "Test Window", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        controller.sprite.start_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_MOVE
+        )
+        controller.sprite.trigger_system_intent.assert_not_called()
+
+    def test_animation_finished_on_window_triggers_landed(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "Test Window", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        controller.sprite.reset_mock()
+        controller._on_anim_finished()
+        controller.sprite.clear_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_MOVE
+        )
+        controller.sprite.trigger_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_LANDED
+        )
+
+    def test_animation_finished_on_fallback_triggers_fallback(self, controller):
+        controller.wm.get_active_window.return_value = None
+        controller.update()
+        controller.sprite.reset_mock()
+        controller._on_anim_finished()
+        controller.sprite.trigger_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_FALLBACK
+        )
+
+    def test_fixed_spot_triggers_fallback(self, controller):
+        controller.config["target"] = "fixed_spot"
+        controller._refresh_config()
+        controller.overlay.move(0, 0)
+        controller.update()
+        controller.sprite.reset_mock()
+        controller._on_anim_finished()
+        controller.sprite.trigger_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_FALLBACK
+        )
+
+    def test_signal_finished_triggers_landing(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "Test Window", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        anim = controller._anim
+        assert anim is not None
+        controller.sprite.reset_mock()
+        anim.finished.emit()
+        controller.sprite.trigger_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_LANDED
+        )
+
+    def test_no_events_when_position_does_not_change(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "Test Window", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        controller._on_anim_finished()
+        controller.sprite.reset_mock()
+        controller.update()
+        controller.sprite.start_system_intent.assert_not_called()
+        controller.sprite.trigger_system_intent.assert_not_called()
+        controller.sprite.clear_system_intent.assert_not_called()
+        assert controller._anim is None
+
+    def test_replaced_destination_ignores_old_finished(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        old_anim = controller._anim
+        controller.wm.get_active_window.return_value = {
+            "title": "b", "bbox": (400, 400, 800, 600),
+        }
+        controller.update()
+        new_anim = controller._anim
+        assert new_anim is not old_anim
+        controller.sprite.reset_mock()
+        old_anim.finished.emit()
+        controller.sprite.trigger_system_intent.assert_not_called()
+        assert controller._anim is new_anim
+        assert controller._animating is True
+        new_anim.finished.emit()
+        controller.sprite.trigger_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_LANDED
+        )
+
+    def test_stopped_animation_does_not_trigger_landing(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        old_anim = controller._anim
+        controller._stop_animation()
+        controller.sprite.reset_mock()
+        old_anim.finished.emit()
+        controller.sprite.trigger_system_intent.assert_not_called()
+        assert controller._anim is None
+        assert controller._animating is False
+
+    def test_pause_on_drag_clears_move_and_cancels_landing(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        old_anim = controller._anim
+        controller.sprite.reset_mock()
+        controller.pause_on_drag()
+        controller.sprite.clear_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_MOVE
+        )
+        old_anim.finished.emit()
+        controller.sprite.trigger_system_intent.assert_not_called()
+        controller.sprite.start_system_intent.assert_not_called()
+
+        controller.sprite.reset_mock()
+        controller.update()
+        controller.sprite.start_system_intent.assert_not_called()
+        controller.sprite.trigger_system_intent.assert_not_called()
+
+        controller._resume_after_drag(controller._drag_token)
+        controller.overlay.move(500, 500)
+        controller.update()
+        controller.sprite.start_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_MOVE
+        )
+
+    def test_focus_mode_does_not_emit_sitting_events(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        controller.sprite.reset_mock()
+        controller.set_focus_mode(True)
+        controller.sprite.start_system_intent.assert_not_called()
+        controller.sprite.trigger_system_intent.assert_not_called()
+        controller._on_anim_finished()
+        controller.sprite.trigger_system_intent.assert_not_called()
+
+        controller.sprite.reset_mock()
+        controller.update()
+        controller.sprite.start_system_intent.assert_not_called()
+        controller.sprite.trigger_system_intent.assert_not_called()
+
+    def test_hot_disable_during_move_clears_move_without_landing(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        assert controller.enabled is True
+        controller.sprite.start_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_MOVE
+        )
+        controller.sprite.reset_mock()
+
+        controller.config["enabled"] = False
+        controller._refresh_config()
+        assert controller.enabled is False
+
+        controller._on_anim_finished()
+        controller.sprite.clear_system_intent.assert_called_once_with(
+            VisualIntent.SITTING_MOVE
+        )
+        controller.sprite.trigger_system_intent.assert_not_called()
+        assert controller._anim is None
+        assert controller._animating is False
+
+        controller.sprite.reset_mock()
+        controller.update()
+        controller.sprite.start_system_intent.assert_not_called()
+        controller.sprite.clear_system_intent.assert_not_called()
+        controller.sprite.trigger_system_intent.assert_not_called()
+
+    def test_sprite_without_system_methods_does_not_break(self, overlay):
+        from src.gui.managers.window_sitting import WindowSittingController
+
+        class OldSprite:
+            pass
+
+        config = {
+            "window_sitting": {
+                "enabled": True,
+                "target": "active_window",
+                "transition_speed": 0.5,
+            }
+        }
+        wm = MagicMock()
+        wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        ctrl = WindowSittingController(overlay, OldSprite(), config, wm)
+        ctrl.update()
+        ctrl._on_anim_finished()
+        assert ctrl._anim is None
+        assert ctrl._animating is False
+
+    def test_sprite_method_error_is_swallowed(self, controller):
+        controller.sprite.start_system_intent.side_effect = RuntimeError("boom")
+        controller.sprite.clear_system_intent.side_effect = RuntimeError("boom")
+        controller.sprite.trigger_system_intent.side_effect = RuntimeError("boom")
+        controller.wm.get_active_window.return_value = {
+            "title": "a", "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        controller._on_anim_finished()
+        assert controller._anim is None
+        assert controller._animating is False
