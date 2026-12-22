@@ -5,6 +5,67 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-22
+
+### Added
+
+- Custom window-sitting animations through three new `VisualIntent` values
+  that sprite packs can map in `intent_map`: `SITTING_MOVE` (persistent while
+  the character travels), `SITTING_LANDED` (one-shot when it lands on a window)
+  and `SITTING_FALLBACK` (one-shot when it lands on the fallback spot, including
+  `fixed_spot`). Packs that do not map them keep the previous behaviour, and no
+  event fires while sitting is disabled, suppressed by focus/DND, during the
+  drag pause, or when the position does not change.
+- A system-event layer in `VisualStateResolver` (priority agent > system event
+  > context > idle) with `set_system_intent`, `trigger_system_intent`,
+  `clear_system_intent`, `system_intent` and `system_is_once`; `SpriteManager`
+  exposes `start_system_intent`, `trigger_system_intent` and
+  `clear_system_intent`, gated by `AnimationController.supports_intent()`, and
+  clears one-shot events when their clip ends or when an agent intent covers
+  them.
+- `PlatformAdapter.get_taskbar_geometry(hwnd=None)` with a native Windows
+  implementation that locates the primary (`Shell_TrayWnd`) and secondary
+  (`Shell_SecondaryTrayWnd`) taskbars and returns the rect on the requested
+  window's monitor; `NullAdapter` returns `None`.
+
+### Changed
+
+- `WindowManager.get_taskbar_geometry(hwnd)` prefers the native taskbar rect,
+  places the character on a 5 px strip on the taskbar's edge when auto-hide is
+  on, and only then falls back to title search and the bottom-screen strip.
+- Window-sitting in `mouse_window` mode excludes the companion overlay's own
+  HWND, and `closest_window` honours the max/min behaviours through the same
+  state filter. Minimized windows query the taskbar of their own monitor.
+
+### Fixed
+
+- Taskbar auto-hide detection tests the `ABM_GETSTATE` result as a bitmask
+  instead of comparing it for equality, so it is right when multiple state bits
+  are set.
+- Pausing window-sitting while dragging invalidates the cached position and
+  animation timers are token-checked, so releasing the drag re-sits the
+  character and stale timers from earlier drags no longer resume it early.
+- Privacy: with `privacy.monitor_active_window` disabled, `SystemMonitor` no
+  longer reads the active window title at all.
+- `GetLastInputInfo` idle time masks both tick values to 32 bits, avoiding
+  clock-wrap artifacts.
+- The shell taskbar button refresh in `force_taskbar_entry` checks
+  `SetWindowLongW` errors and calls `SetWindowPos(SWP_FRAMECHANGED)` so the
+  button actually updates.
+
+### Tests
+
+- Regression coverage for the autohide bitmask, drag resume, privacy gate,
+  native taskbar geometry and cursor exclusion, max/min behaviours, 32-bit idle
+  wrap, taskbar button refresh, system intents and window-sitting animations.
+  Suite grows from 1453 passed / 1 skipped to 1537 passed / 1 skipped.
+
+### Dependencies
+
+- Pin `tokenizers==0.22.2` because 1.0.0 removed
+  `Tokenizer.enable_truncation()`, which chromadb 0.5.20 still calls in `add`
+  and `query`.
+
 ## [1.8.1] - 2026-10-16
 
 ### Fixed
@@ -352,3 +413,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.7.1]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.7.1
 [1.8.0]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.8.0
 [1.8.1]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.8.1
+[1.9.0]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.9.0

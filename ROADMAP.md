@@ -17,6 +17,23 @@ target tier, not a hard commitment:
 
 ## Released
 
+### v1.9.0
+
+- Custom window-sitting animations: sprite packs can map `SITTING_MOVE`,
+  `SITTING_LANDED` and `SITTING_FALLBACK` in `intent_map`, routed through a
+  system-event layer in `VisualStateResolver` (below agent intents) with a
+  one-shot lifecycle managed by `SpriteManager`.
+- Native taskbar geometry in the platform adapter (primary and secondary
+  taskbars, on the target window's monitor, any edge) and auto-hide strips on
+  the taskbar's actual edge.
+- Window-sitting fixes: the overlay is excluded from `mouse_window` targeting,
+  `closest_window` honours max/min behaviours, drags re-sit the character and
+  stale timers are ignored.
+- Fixed taskbar auto-hide detection (bitmask), active-window title reads when
+  privacy monitoring is disabled, 32-bit idle-time wrap and shell taskbar
+  button refresh.
+- Pinned `tokenizers==0.22.2` to keep chromadb 0.5.20 compatible.
+
 ### v1.8.1
 
 - The speech-bubble tail points at the character. It was hardcoded to the
@@ -237,8 +254,9 @@ target tier, not a hard commitment:
   `default` pack declares no `variants`, and the system cannot be switched
   off. — **Next**
 - Richer animation states/transitions and improved sprite tooling. Clip modes,
-  explicit transitions, overlays and emotion variants shipped in v1.1.0; there
-  is no sprite authoring or validation tool yet. — **Next**
+  explicit transitions, overlays and emotion variants shipped in v1.1.0, and
+  custom window-sitting event intents shipped in v1.9.0; there is no sprite
+  authoring or validation tool yet. — **Next**
 - Eye/head tracking that follows the cursor, designed with future avatar
   systems in mind. A `LOOKING` intent exists in the catalog but nothing
   produces it and the sprite is painted without offsets. — **Later**
