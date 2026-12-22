@@ -7,6 +7,8 @@ PyYAML==6.0.2
 
 # Database
 chromadb==0.5.20  # incluye embeddings ONNX (all-MiniLM-L6-v2)
+# chromadb 0.5.20 usa tokenizers.Tokenizer.enable_truncation, eliminado en 1.x
+tokenizers==0.22.2
 
 # OS interaction
 psutil==6.1.0
