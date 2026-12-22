@@ -55,10 +55,15 @@ class TestSystemMonitor:
         assert isinstance(snapshot["ram_percent"], float)
         assert 0.0 <= snapshot["ram_percent"] <= 100.0
 
-    def test_system_monitor_privacy_disabled(self):
+    def test_system_monitor_privacy_disabled(self, adapter):
         monitor = SystemMonitor(config={"privacy": {"monitor_active_window": False}})
         snapshot = monitor.poll()
         assert snapshot["active_window"] == "Unknown"
+        adapter.get_active_window.assert_not_called()
+        assert "idle_time_seconds" in snapshot
+        assert "cpu_percent" in snapshot
+        assert snapshot["idle_time_seconds"] == 10
+        assert snapshot["cpu_percent"] == 25.0
 
     def test_system_monitor_default_returns_window_title(self):
         monitor = SystemMonitor()

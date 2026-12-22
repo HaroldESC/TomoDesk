@@ -180,6 +180,47 @@ class TestWindowSittingController:
         controller.update()
         assert controller._animating is False
 
+    def test_pause_on_drag_clears_last_position(self, controller):
+        controller.wm.get_active_window.return_value = {
+            "title": "Test Window",
+            "bbox": (100, 100, 800, 600),
+        }
+        controller.update()
+        assert controller._last_pos is not None
+        controller.pause_on_drag()
+        assert controller._last_pos is None
+
+    def test_resume_after_drag_resumes_sitting(self, controller):
+        target = {"title": "Test Window", "bbox": (100, 100, 800, 600)}
+        controller.wm.get_active_window.return_value = target
+        controller.update()
+        assert controller._animating is True
+        expected_pos = controller._compute_sitting_position(target)
+        assert controller._last_pos == expected_pos
+
+        # El usuario arrastra el overlay a otra posición.
+        controller.pause_on_drag()
+        controller.overlay.move(600, 400)
+        controller._animating = False
+
+        # Simular el final de la pausa con el token actual.
+        controller._resume_after_drag(controller._drag_token)
+        assert controller._drag_pause is False
+
+        controller.update()
+        assert controller._animating is True
+        assert controller._last_pos == expected_pos
+
+    def test_stale_drag_token_ignored(self, controller):
+        controller.pause_on_drag()
+        old_token = controller._drag_token
+        controller.pause_on_drag()
+        assert controller._drag_token != old_token
+        controller._resume_after_drag(old_token)
+        assert controller._drag_pause is True
+        controller._resume_after_drag(controller._drag_token)
+        assert controller._drag_pause is False
+
     def test_set_focus_mode_disables(self, controller):
         controller.set_focus_mode(True)
         assert controller.enabled is False

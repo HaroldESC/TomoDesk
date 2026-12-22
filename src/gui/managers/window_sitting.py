@@ -48,6 +48,7 @@ class WindowSittingController:
         self._anim = None
         self._animating = False
         self._drag_pause = False
+        self._drag_token = 0
         self._last_pos = None
         self._refresh_config()
 
@@ -96,8 +97,16 @@ class WindowSittingController:
         self._move_to(pos)
 
     def pause_on_drag(self):
+        # Invalidar la posición cacheada para que, al reanudar, el overlay
+        # vuelva a sentarse aunque el destino no haya cambiado.
+        self._last_pos = None
         self._drag_pause = True
-        QTimer.singleShot(_DRAG_PAUSE_MS, self._resume_after_drag)
+        self._drag_token += 1
+        token = self._drag_token
+        QTimer.singleShot(
+            _DRAG_PAUSE_MS,
+            lambda: self._resume_after_drag(token),
+        )
 
     def set_focus_mode(self, active: bool):
         if active:
@@ -311,5 +320,8 @@ class WindowSittingController:
     def _move_to_fallback(self):
         self._move_to(self._fallback_point())
 
-    def _resume_after_drag(self):
+    def _resume_after_drag(self, token):
+        # Ignorar temporizadores obsoletos de arrastres anteriores.
+        if token != self._drag_token:
+            return
         self._drag_pause = False

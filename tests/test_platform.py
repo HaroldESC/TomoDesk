@@ -293,7 +293,9 @@ class TestWindowsAdapterNative:
         monkeypatch.setattr(sys, "platform", platform)
         assert WindowsAdapter().popen_creationflags() == expected
 
-    @pytest.mark.parametrize(("state", "expected"), [(1, True), (0, False)])
+    @pytest.mark.parametrize(
+        ("state", "expected"), [(1, True), (3, True), (2, False), (0, False)]
+    )
     def test_taskbar_is_autohide(self, state, expected):
         adapter = WindowsAdapter()
         windll = MagicMock()

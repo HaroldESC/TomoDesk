@@ -72,12 +72,15 @@ class SystemMonitor:
         enabled = True
         if self._config:
             enabled = bool(self._config.get("privacy", {}).get("monitor_active_window", True))
-        try:
-            info = get_platform().get_active_window()
-            active_window = info.title if info else "Unknown"
-        except Exception:
-            active_window = "Unknown"
-        if not enabled:
+        # Con la monitorizacion desactivada no se lee la ventana activa: el
+        # titulo puede contener informacion sensible (documentos, URLs, etc.).
+        if enabled:
+            try:
+                info = get_platform().get_active_window()
+                active_window = info.title if info else "Unknown"
+            except Exception:
+                active_window = "Unknown"
+        else:
             active_window = "Unknown"
 
         idle_ms = _get_idle_time_ms()

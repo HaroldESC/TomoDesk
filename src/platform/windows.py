@@ -174,7 +174,7 @@ class WindowsAdapter(PlatformAdapter):
         """Taskbar autohide state via SHAppBarMessage; degraded value: None."""
         try:
             state = ctypes.windll.shell32.SHAppBarMessage(_ABM_GETSTATE, None)
-            return bool(state == _ABS_AUTOHIDE)
+            return bool(state & _ABS_AUTOHIDE)
         except Exception:
             logger.debug("taskbar_is_autohide failed", exc_info=True)
             return None
