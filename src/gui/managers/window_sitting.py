@@ -132,7 +132,7 @@ class WindowSittingController:
         if self.target_mode == MODE_ACTIVE:
             win = self.wm.get_active_window()
         elif self.target_mode == MODE_MOUSE:
-            win = self.wm.get_window_under_cursor()
+            win = self.wm.get_window_under_cursor(self._own_hwnd())
         elif self.target_mode == MODE_CLOSEST:
             win = self._find_closest_window()
         else:
@@ -177,10 +177,11 @@ class WindowSittingController:
         for win in self.wm.get_all_windows():
             if self._is_own_window(win) or not self._is_eligible(win):
                 continue
-            if win.get("minimized"):
+            effective = self._apply_state_behavior(win)
+            if effective is None:
                 continue
             candidates += 1
-            dist = self._edge_distance(win["bbox"], center)
+            dist = self._edge_distance(effective["bbox"], center)
             if best_dist is None or dist < best_dist:
                 best, best_dist = win, dist
         logger.debug("closest_window: %d candidates, chosen=%r",
@@ -235,7 +236,7 @@ class WindowSittingController:
     def _handle_minimized(self, window):
         if self.minimized_behavior != 1:
             return None
-        taskbar = self.wm.get_taskbar_geometry()
+        taskbar = self.wm.get_taskbar_geometry(window.get("hwnd"))
         if not taskbar:
             return None
         return {**window, "bbox": (taskbar["x"], taskbar["y"], taskbar["w"], taskbar["h"])}

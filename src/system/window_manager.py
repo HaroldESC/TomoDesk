@@ -89,10 +89,18 @@ class WindowManager:
                 logger.debug(f"_get_cursor_pos failed: {e}")
         return 0, 0
 
-    def get_window_under_cursor(self) -> Optional[Dict[str, Any]]:
-        """Ventana bajo el cursor como dict; degradado: None."""
+    def get_window_under_cursor(
+        self, exclude_hwnd: Optional[int] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Ventana bajo el cursor como dict; degradado: None.
+
+        Args:
+            exclude_hwnd: handle nativo a excluir (p.ej. el overlay propio).
+        """
         try:
-            return self._to_dict(self._adapter.get_window_under_cursor())
+            return self._to_dict(
+                self._adapter.get_window_under_cursor(exclude_hwnd)
+            )
         except Exception as e:
             logger.debug(f"get_window_under_cursor failed: {e}")
         return None
@@ -109,21 +117,77 @@ class WindowManager:
             logger.debug(f"get_all_windows failed: {e}")
             return []
 
-    def get_taskbar_geometry(self) -> Dict[str, int]:
-        """Geometria de la barra de tareas: autohide, por titulo o fallback.
+    def _is_taskbar_autohide(self) -> bool:
+        try:
+            return self._adapter.taskbar_is_autohide() is True
+        except Exception:
+            logger.debug("taskbar_is_autohide failed", exc_info=True)
+            return False
+
+    def _autohide_strip(self, native_rect) -> Dict[str, int]:
+        """Construye una franja de 5px en el borde donde vive la taskbar."""
+        tx, ty, tw, th = native_rect
+        cx, cy = tx + tw // 2, ty + th // 2
+        screen = None
+        try:
+            screen = self._adapter.screen_geometry_for_point(cx, cy)
+        except Exception:
+            logger.debug("screen_geometry_for_point failed", exc_info=True)
+        if not screen:
+            try:
+                screen = self._adapter.primary_screen_geometry()
+            except Exception:
+                logger.debug("primary_screen_geometry failed", exc_info=True)
+        if not screen:
+            screen = (0, 0, 1920, 1080)
+        sx, sy, sw, sh = screen
+        if tw >= th:
+            top_dist = abs(ty - sy)
+            bottom_dist = abs((ty + th) - (sy + sh))
+            if top_dist < bottom_dist:
+                return {"x": sx, "y": sy, "w": sw,
+                        "h": _AUTOHIDE_TASKBAR_HEIGHT}
+            return {"x": sx, "y": sy + sh - _AUTOHIDE_TASKBAR_HEIGHT,
+                    "w": sw, "h": _AUTOHIDE_TASKBAR_HEIGHT}
+        left_dist = abs(tx - sx)
+        right_dist = abs((tx + tw) - (sx + sw))
+        if left_dist < right_dist:
+            return {"x": sx, "y": sy,
+                    "w": _AUTOHIDE_TASKBAR_HEIGHT, "h": sh}
+        return {"x": sx + sw - _AUTOHIDE_TASKBAR_HEIGHT, "y": sy,
+                "w": _AUTOHIDE_TASKBAR_HEIGHT, "h": sh}
+
+    def get_taskbar_geometry(self, hwnd: Optional[int] = None) -> Dict[str, int]:
+        """Geometria de la barra de tareas: nativa, autohide, titulo o fallback.
 
         La geometria de pantalla la resuelve el adapter de plataforma, asi
         esta fachada no depende de una GUI activa.
         """
+        native = None
         try:
-            if self._adapter.taskbar_is_autohide() is True:
+            getter = getattr(self._adapter, "get_taskbar_geometry", None)
+            if callable(getter):
+                native = getter(hwnd)
+        except Exception:
+            logger.debug("get_taskbar_geometry adapter failed", exc_info=True)
+        if native is not None:
+            try:
+                tx, ty, tw, th = native
+            except (TypeError, ValueError):
+                tx = ty = tw = th = 0
+            if tw > 0 and th > 0:
+                if self._is_taskbar_autohide():
+                    return self._autohide_strip((tx, ty, tw, th))
+                return {"x": tx, "y": ty, "w": tw, "h": th}
+        if self._is_taskbar_autohide():
+            try:
                 screen = self._adapter.primary_screen_geometry()
                 if screen:
                     x, y, _w, h = screen
                     return {"x": x, "y": y + h - _AUTOHIDE_TASKBAR_HEIGHT,
                             "w": screen[2], "h": _AUTOHIDE_TASKBAR_HEIGHT}
-        except Exception:
-            logger.debug("taskbar_is_autohide failed", exc_info=True)
+            except Exception:
+                logger.debug("primary_screen_geometry failed", exc_info=True)
         for win in self.get_all_windows():
             if "taskbar" in win["title"].lower():
                 x, y, w, h = win["bbox"]

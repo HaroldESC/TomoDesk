@@ -42,7 +42,9 @@ class NullAdapter(PlatformAdapter):
         """Window enumeration unsupported; degraded value: []."""
         return []
 
-    def get_window_under_cursor(self) -> Optional[WindowInfo]:
+    def get_window_under_cursor(
+        self, exclude_hwnd: int | None = None
+    ) -> Optional[WindowInfo]:
         """Window enumeration unsupported; degraded value: None."""
         return None
 
@@ -52,6 +54,12 @@ class NullAdapter(PlatformAdapter):
 
     def taskbar_is_autohide(self) -> Optional[bool]:
         """Taskbar detection unsupported; degraded value: None."""
+        return None
+
+    def get_taskbar_geometry(
+        self, hwnd: int | None = None
+    ) -> Optional[tuple[int, int, int, int]]:
+        """Taskbar geometry unsupported; degraded value: None."""
         return None
 
     def force_taskbar_entry(self, hwnd: int) -> bool:

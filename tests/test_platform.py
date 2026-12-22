@@ -60,7 +60,48 @@ def _broken_windll():
     windll.user32.GetLastInputInfo.side_effect = OSError("broken")
     windll.shell32.SHAppBarMessage.side_effect = OSError("broken")
     windll.user32.GetWindowLongW.side_effect = OSError("broken")
+    windll.user32.FindWindowExW.side_effect = OSError("broken")
     return windll
+
+
+def _last_input_side_effect(dw_time):
+    """Set dwTime on the _LASTINPUTINFO passed by reference and succeed."""
+
+    def _side_effect(lii_ptr):
+        lii_ptr._obj.dwTime = dw_time
+        return 1
+
+    return _side_effect
+
+
+def _taskbar_finder(primary, secondaries=()):
+    """FindWindowExW side effect yielding primary/secondary taskbar hwnds."""
+
+    def _side_effect(parent, after, cls, title):
+        if cls == "Shell_TrayWnd":
+            return primary
+        if cls == "Shell_SecondaryTrayWnd":
+            if after is None:
+                return secondaries[0] if secondaries else 0
+            index = list(secondaries).index(after) + 1
+            return secondaries[index] if index < len(secondaries) else 0
+        return 0
+
+    return _side_effect
+
+
+def _rect_filler(left, top, right, bottom):
+    """GetWindowRect side effect filling the rect passed by reference."""
+
+    def _side_effect(hwnd, rect_ptr):
+        rect = rect_ptr._obj
+        rect.left = left
+        rect.top = top
+        rect.right = right
+        rect.bottom = bottom
+        return 1
+
+    return _side_effect
 
 
 class TestNullAdapter:
@@ -69,8 +110,11 @@ class TestNullAdapter:
         assert adapter.get_active_window() is None
         assert adapter.get_all_windows() == []
         assert adapter.get_window_under_cursor() is None
+        assert adapter.get_window_under_cursor(exclude_hwnd=1) is None
         assert adapter.get_idle_time_ms() == 0
         assert adapter.taskbar_is_autohide() is None
+        assert adapter.get_taskbar_geometry() is None
+        assert adapter.get_taskbar_geometry(123) is None
         assert adapter.force_taskbar_entry(123) is False
         assert adapter.popen_creationflags() == 0
 
@@ -220,6 +264,30 @@ class TestWindowsAdapterBasics:
             gw_mock.getWindowsAt.return_value = []
             assert adapter.get_window_under_cursor() is None
 
+    def test_get_window_under_cursor_skips_excluded_hwnd(self):
+        adapter = WindowsAdapter()
+        with patch("src.platform.windows.gw") as gw_mock, patch.object(
+            adapter, "_get_cursor_pos", return_value=(5, 7)
+        ):
+            gw_mock.getWindowsAt.return_value = [
+                _FakeWindow("Overlay", 1, 2, 30, 40, hwnd=7),
+                _FakeWindow("Under", 3, 4, 50, 60, hwnd=8),
+            ]
+            info = adapter.get_window_under_cursor(exclude_hwnd=7)
+        assert info is not None
+        assert info.title == "Under"
+        assert info.hwnd == 8
+
+    def test_get_window_under_cursor_only_excluded_returns_none(self):
+        adapter = WindowsAdapter()
+        with patch("src.platform.windows.gw") as gw_mock, patch.object(
+            adapter, "_get_cursor_pos", return_value=(5, 7)
+        ):
+            gw_mock.getWindowsAt.return_value = [
+                _FakeWindow("Overlay", 1, 2, 30, 40, hwnd=7),
+            ]
+            assert adapter.get_window_under_cursor(exclude_hwnd=7) is None
+
     @pytest.mark.parametrize(
         ("method", "expected"),
         [
@@ -241,10 +309,43 @@ class TestWindowsAdapterNative:
         adapter = WindowsAdapter()
         windll = MagicMock()
         windll.user32.GetWindowLongW.return_value = 0x4
+        windll.user32.SetWindowLongW.return_value = 0x40004
+        windll.user32.SetWindowPos.return_value = 1
+        windll.kernel32.GetLastError.return_value = 0
         with patch("src.platform.windows.ctypes.windll", windll, create=True):
             assert adapter.force_taskbar_entry(42) is True
         windll.user32.GetWindowLongW.assert_called_once_with(42, -20)
+        windll.kernel32.SetLastError.assert_called_once_with(0)
         windll.user32.SetWindowLongW.assert_called_once_with(42, -20, 0x40004)
+        windll.user32.SetWindowPos.assert_called_once_with(
+            42, 0, 0, 0, 0, 0, 0x37
+        )
+
+    def test_force_taskbar_entry_set_window_long_failure(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "win32")
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.GetWindowLongW.return_value = 0x4
+        windll.user32.SetWindowLongW.return_value = 0
+        windll.kernel32.GetLastError.return_value = 5
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.force_taskbar_entry(42) is False
+        windll.user32.SetWindowLongW.assert_called_once_with(42, -20, 0x40004)
+        windll.user32.SetWindowPos.assert_not_called()
+
+    def test_force_taskbar_entry_set_window_pos_failure(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "win32")
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.GetWindowLongW.return_value = 0x4
+        windll.user32.SetWindowLongW.return_value = 0x40004
+        windll.user32.SetWindowPos.return_value = 0
+        windll.kernel32.GetLastError.return_value = 0
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.force_taskbar_entry(42) is False
+        windll.user32.SetWindowPos.assert_called_once_with(
+            42, 0, 0, 0, 0, 0, 0x37
+        )
 
     @pytest.mark.parametrize("hwnd", [0, -1])
     def test_force_taskbar_entry_invalid_hwnd(self, monkeypatch, hwnd):
@@ -320,6 +421,26 @@ class TestWindowsAdapterNative:
         assert windll.user32.GetLastInputInfo.call_count == 1
         windll.kernel32.GetTickCount.assert_called_once()
 
+    def test_get_idle_time_ms_high_uptime(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.GetLastInputInfo.side_effect = _last_input_side_effect(
+            2**31 - 1000
+        )
+        windll.kernel32.GetTickCount.return_value = 2**31 + 5000
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_idle_time_ms() == 6000
+
+    def test_get_idle_time_ms_tick_count_wrap(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.GetLastInputInfo.side_effect = _last_input_side_effect(
+            0xFFFFFF00
+        )
+        windll.kernel32.GetTickCount.return_value = 1000
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_idle_time_ms() == 1256
+
     def test_get_idle_time_ms_no_input_returns_zero(self):
         adapter = WindowsAdapter()
         windll = MagicMock()
@@ -339,6 +460,79 @@ class TestWindowsAdapterNative:
         assert len(warnings) == 1
 
 
+    def test_get_taskbar_geometry_primary(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.FindWindowExW.side_effect = _taskbar_finder(100)
+        windll.user32.GetWindowRect.side_effect = _rect_filler(
+            0, 1040, 1920, 1080
+        )
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry() == (0, 1040, 1920, 40)
+        windll.user32.MonitorFromWindow.assert_not_called()
+
+    def test_get_taskbar_geometry_matches_monitor(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.FindWindowExW.side_effect = _taskbar_finder(100, [200])
+        monitors = {50: 2, 100: 1, 200: 2}
+
+        def _get_window_rect(hwnd, rect_ptr):
+            if hwnd == 200:
+                return _rect_filler(1920, 1040, 3840, 1080)(hwnd, rect_ptr)
+            return _rect_filler(0, 1040, 1920, 1080)(hwnd, rect_ptr)
+
+        windll.user32.MonitorFromWindow.side_effect = (
+            lambda hwnd, flag: monitors[hwnd]
+        )
+        windll.user32.GetWindowRect.side_effect = _get_window_rect
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry(50) == (1920, 1040, 1920, 40)
+
+    def test_get_taskbar_geometry_falls_back_to_primary(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.FindWindowExW.side_effect = _taskbar_finder(100, [200])
+        monitors = {50: 9, 100: 1, 200: 2}
+        windll.user32.MonitorFromWindow.side_effect = (
+            lambda hwnd, flag: monitors[hwnd]
+        )
+        windll.user32.GetWindowRect.side_effect = _rect_filler(
+            0, 1040, 1920, 1080
+        )
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry(50) == (0, 1040, 1920, 40)
+
+    def test_get_taskbar_geometry_no_taskbar_returns_none(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.FindWindowExW.return_value = 0
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry() is None
+
+    def test_get_taskbar_geometry_error_returns_none(self):
+        adapter = WindowsAdapter()
+        windll = _broken_windll()
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry() is None
+
+    def test_get_taskbar_geometry_invalid_rect_returns_none(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.FindWindowExW.side_effect = _taskbar_finder(100)
+        windll.user32.GetWindowRect.side_effect = _rect_filler(0, 0, 0, 40)
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry() is None
+
+    def test_get_taskbar_geometry_get_window_rect_failure(self):
+        adapter = WindowsAdapter()
+        windll = MagicMock()
+        windll.user32.FindWindowExW.side_effect = _taskbar_finder(100)
+        windll.user32.GetWindowRect.return_value = 0
+        with patch("src.platform.windows.ctypes.windll", windll, create=True):
+            assert adapter.get_taskbar_geometry() is None
+
+
 @requires_windows_adapter
 class TestWindowsAdapterNeverRaises:
     def test_all_methods_with_broken_environment(self):
@@ -354,6 +548,7 @@ class TestWindowsAdapterNeverRaises:
             assert adapter.get_active_window() is None
             assert adapter.get_all_windows() == []
             assert adapter.get_window_under_cursor() is None
+            assert adapter.get_taskbar_geometry() is None
             assert adapter.get_idle_time_ms() == 0
             assert adapter.taskbar_is_autohide() is None
             assert adapter.force_taskbar_entry(42) is False

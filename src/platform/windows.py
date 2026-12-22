@@ -29,6 +29,19 @@ _DETACHED_PROCESS = 0x00000008
 _MONITOR_DEFAULTTONEAREST = 0x00000002
 _MONITORINFOF_PRIMARY = 0x00000001
 
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOZORDER = 0x0004
+_SWP_NOACTIVATE = 0x0010
+_SWP_FRAMECHANGED = 0x0020
+_SWP_TASKBAR_REFRESH = (
+    _SWP_NOSIZE
+    | _SWP_NOMOVE
+    | _SWP_NOZORDER
+    | _SWP_NOACTIVATE
+    | _SWP_FRAMECHANGED
+)
+
 
 class _RECT(ctypes.Structure):
     _fields_ = [
@@ -127,16 +140,21 @@ class WindowsAdapter(PlatformAdapter):
         ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
         return pt.x, pt.y
 
-    def get_window_under_cursor(self) -> Optional[WindowInfo]:
-        """Window under the cursor; degraded value: None."""
+    def get_window_under_cursor(
+        self, exclude_hwnd: int | None = None
+    ) -> Optional[WindowInfo]:
+        """Window under cursor skipping exclude_hwnd; degraded value: None."""
         if not self._has_pywindow:
             return None
         try:
             x, y = self._get_cursor_pos()
             for win in gw.getWindowsAt(x, y):
                 result = self._to_window_info(win)
-                if result:
-                    return result
+                if not result:
+                    continue
+                if exclude_hwnd is not None and result.hwnd == exclude_hwnd:
+                    continue
+                return result
         except Exception as e:
             logger.debug(f"get_window_under_cursor failed: {e}")
         return None
@@ -163,7 +181,9 @@ class WindowsAdapter(PlatformAdapter):
             lii = _LASTINPUTINFO()
             lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
             if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-                return int(ctypes.windll.kernel32.GetTickCount()) - lii.dwTime
+                now = int(ctypes.windll.kernel32.GetTickCount()) & 0xFFFFFFFF
+                last = int(lii.dwTime) & 0xFFFFFFFF
+                return (now - last) & 0xFFFFFFFF
         except Exception:
             if not self._idle_warning_logged:
                 logger.warning("Failed to get idle time, falling back to 0")
@@ -180,16 +200,26 @@ class WindowsAdapter(PlatformAdapter):
             return None
 
     def force_taskbar_entry(self, hwnd: int) -> bool:
-        """Set WS_EX_APPWINDOW on hwnd; degraded value: False."""
+        """Refresh the shell taskbar button for hwnd; degraded value: False."""
         if sys.platform != "win32":
             return False
         if not isinstance(hwnd, int) or hwnd <= 0:
             return False
         try:
-            current = ctypes.windll.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
-            ctypes.windll.user32.SetWindowLongW(
-                hwnd, _GWL_EXSTYLE, current | _WS_EX_APPWINDOW
-            )
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            current = user32.GetWindowLongW(hwnd, _GWL_EXSTYLE)
+            if not (current & _WS_EX_APPWINDOW):
+                kernel32.SetLastError(0)
+                result = user32.SetWindowLongW(
+                    hwnd, _GWL_EXSTYLE, current | _WS_EX_APPWINDOW
+                )
+                if result == 0 and kernel32.GetLastError() != 0:
+                    return False
+            if not user32.SetWindowPos(
+                hwnd, 0, 0, 0, 0, 0, _SWP_TASKBAR_REFRESH
+            ):
+                return False
             return True
         except Exception:
             logger.debug("force_taskbar_entry failed", exc_info=True)
@@ -209,6 +239,91 @@ class WindowsAdapter(PlatformAdapter):
         if sys.platform == "win32":
             return _CREATE_NO_WINDOW | _DETACHED_PROCESS
         return 0
+
+    # ── Taskbar geometry ───────────────────────────────────────────────
+
+    @staticmethod
+    def _configure_taskbar_api(user32) -> None:
+        """Declare 64-bit-safe prototypes for the taskbar Win32 calls."""
+        user32.FindWindowExW.restype = ctypes.c_void_p
+        user32.FindWindowExW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_wchar_p,
+            ctypes.c_wchar_p,
+        ]
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        user32.MonitorFromWindow.argtypes = [
+            ctypes.c_void_p,
+            ctypes.wintypes.DWORD,
+        ]
+        user32.GetWindowRect.restype = ctypes.wintypes.BOOL
+        user32.GetWindowRect.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(_RECT),
+        ]
+
+    @staticmethod
+    def _find_taskbar_windows(user32) -> list[int]:
+        """Return the primary and secondary taskbar HWNDs, in that order."""
+        taskbars: list[int] = []
+        primary = user32.FindWindowExW(None, None, "Shell_TrayWnd", None)
+        if primary:
+            taskbars.append(primary)
+        previous = None
+        for _ in range(32):
+            secondary = user32.FindWindowExW(
+                None, previous, "Shell_SecondaryTrayWnd", None
+            )
+            if not secondary:
+                break
+            taskbars.append(secondary)
+            previous = secondary
+        return taskbars
+
+    def get_taskbar_geometry(
+        self, hwnd: int | None = None
+    ) -> Optional[tuple[int, int, int, int]]:
+        """Taskbar rect (x, y, w, h) on hwnd's monitor; degraded value: None.
+
+        Finds the primary taskbar (``Shell_TrayWnd``) and secondary taskbars
+        (``Shell_SecondaryTrayWnd``), picks the one sharing ``hwnd``'s monitor
+        (falling back to the primary taskbar), and reads its window rect.
+        """
+        try:
+            user32 = ctypes.windll.user32
+            self._configure_taskbar_api(user32)
+            taskbars = self._find_taskbar_windows(user32)
+            if not taskbars:
+                logger.debug("get_taskbar_geometry: no taskbar window found")
+                return None
+            target = taskbars[0]
+            if hwnd is not None:
+                target_monitor = user32.MonitorFromWindow(
+                    hwnd, _MONITOR_DEFAULTTONEAREST
+                )
+                for taskbar in taskbars:
+                    monitor = user32.MonitorFromWindow(
+                        taskbar, _MONITOR_DEFAULTTONEAREST
+                    )
+                    if monitor == target_monitor:
+                        target = taskbar
+                        break
+            rect = _RECT()
+            if not user32.GetWindowRect(target, ctypes.byref(rect)):
+                logger.debug("get_taskbar_geometry: GetWindowRect failed")
+                return None
+            left = int(rect.left)
+            top = int(rect.top)
+            width = int(rect.right) - left
+            height = int(rect.bottom) - top
+            if width <= 0 or height <= 0:
+                logger.debug("get_taskbar_geometry: empty taskbar rect")
+                return None
+            return (left, top, width, height)
+        except Exception:
+            logger.debug("get_taskbar_geometry failed", exc_info=True)
+            return None
 
     # ── Screen geometry ────────────────────────────────────────────────
 

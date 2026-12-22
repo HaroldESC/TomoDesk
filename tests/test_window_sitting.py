@@ -18,12 +18,17 @@ class _FakeAdapter:
     """Minimal PlatformAdapter stand-in for WindowManager tests."""
 
     def __init__(self, active=None, all_windows=None, under_cursor=None,
-                 autohide=None, screen=(0, 0, 1920, 1080)):
+                 autohide=None, screen=(0, 0, 1920, 1080),
+                 native_taskbar=None, screen_for_point=None):
         self.active = active
         self.all_windows = list(all_windows or [])
         self.under_cursor = under_cursor
         self.autohide = autohide
         self._screen = screen
+        self.native_taskbar = native_taskbar
+        self._screen_for_point = screen_for_point
+        self.exclude_hwnds = []
+        self.taskbar_hwnds = []
 
     def get_active_window(self):
         return self.active
@@ -31,7 +36,8 @@ class _FakeAdapter:
     def get_all_windows(self):
         return list(self.all_windows)
 
-    def get_window_under_cursor(self):
+    def get_window_under_cursor(self, exclude_hwnd=None):
+        self.exclude_hwnds.append(exclude_hwnd)
         return self.under_cursor
 
     def get_idle_time_ms(self):
@@ -44,7 +50,15 @@ class _FakeAdapter:
         return self._screen
 
     def screen_geometry_for_point(self, x, y):
+        if callable(self._screen_for_point):
+            return self._screen_for_point(x, y)
+        if self._screen_for_point is not None:
+            return self._screen_for_point
         return self._screen
+
+    def get_taskbar_geometry(self, hwnd=None):
+        self.taskbar_hwnds.append(hwnd)
+        return self.native_taskbar
 
 
 def test_get_active_window_degraded_returns_none():
@@ -89,6 +103,69 @@ def test_get_taskbar_geometry_without_screen_info_uses_conventional_size():
     adapter = _FakeAdapter(autohide=None, all_windows=[], screen=None)
     geo = WindowManager(adapter=adapter).get_taskbar_geometry()
     assert geo == {"x": 0, "y": 1040, "w": 1920, "h": 40}
+
+
+def test_get_window_under_cursor_forwards_exclude_hwnd():
+    info = WindowInfo("Under", (10, 20, 300, 200), 42, False, False)
+    adapter = _FakeAdapter(under_cursor=info)
+    wm = WindowManager(adapter=adapter)
+    data = wm.get_window_under_cursor(123)
+    assert data == {
+        "title": "Under",
+        "bbox": (10, 20, 300, 200),
+        "hwnd": 42,
+        "maximized": False,
+        "minimized": False,
+    }
+    assert adapter.exclude_hwnds == [123]
+
+
+def test_get_window_under_cursor_returns_none_and_forwards():
+    adapter = _FakeAdapter(under_cursor=None)
+    wm = WindowManager(adapter=adapter)
+    assert wm.get_window_under_cursor(7) is None
+    assert adapter.exclude_hwnds == [7]
+
+
+def test_get_taskbar_geometry_uses_native_rect():
+    adapter = _FakeAdapter(
+        autohide=False,
+        native_taskbar=(10, 1030, 1900, 50),
+    )
+    geo = WindowManager(adapter=adapter).get_taskbar_geometry(77)
+    assert geo == {"x": 10, "y": 1030, "w": 1900, "h": 50}
+    assert adapter.taskbar_hwnds == [77]
+
+
+@pytest.mark.parametrize(
+    "native_rect, expected",
+    [
+        ((0, 1040, 1920, 40), {"x": 0, "y": 1075, "w": 1920, "h": 5}),
+        ((0, 0, 1920, 40), {"x": 0, "y": 0, "w": 1920, "h": 5}),
+        ((0, 0, 40, 1080), {"x": 0, "y": 0, "w": 5, "h": 1080}),
+        ((1880, 0, 40, 1080), {"x": 1915, "y": 0, "w": 5, "h": 1080}),
+    ],
+)
+def test_get_taskbar_geometry_native_autohide_strip(native_rect, expected):
+    adapter = _FakeAdapter(
+        autohide=True,
+        native_taskbar=native_rect,
+        screen=(0, 0, 1920, 1080),
+    )
+    geo = WindowManager(adapter=adapter).get_taskbar_geometry(55)
+    assert geo == expected
+    assert adapter.taskbar_hwnds == [55]
+
+
+def test_get_taskbar_geometry_native_autohide_uses_screen_for_point():
+    adapter = _FakeAdapter(
+        autohide=True,
+        native_taskbar=(1920, 0, 1920, 40),
+        screen=(0, 0, 1920, 1080),
+        screen_for_point=(1920, 0, 1920, 1080),
+    )
+    geo = WindowManager(adapter=adapter).get_taskbar_geometry()
+    assert geo == {"x": 1920, "y": 0, "w": 1920, "h": 5}
 
 
 class TestWindowManagerState:
@@ -371,6 +448,79 @@ class TestWindowSittingController:
         assert result["bbox"] == (0, 1000, 1920, 40)
         controller.minimized_behavior = 0
         assert controller._handle_minimized(win) is None
+
+    def test_minimized_behavior_passes_hwnd_to_taskbar(self, controller):
+        win = {"hwnd": 99, "bbox": (0, 0, 10, 10), "minimized": True}
+        controller.minimized_behavior = 1
+        controller.wm.get_taskbar_geometry.return_value = {
+            "x": 0, "y": 1000, "w": 1920, "h": 40,
+        }
+        controller._handle_minimized(win)
+        controller.wm.get_taskbar_geometry.assert_called_once_with(99)
+
+    def test_closest_minimized_sits_on_taskbar(self, controller):
+        controller.target_mode = "closest_window"
+        controller.minimized_behavior = 1
+        controller.overlay.move(0, 0)
+        controller.wm.get_all_windows.return_value = [
+            {
+                "title": "min",
+                "hwnd": 77,
+                "bbox": (-32000, -32000, 160, 28),
+                "minimized": True,
+            },
+        ]
+        controller.wm.get_taskbar_geometry.return_value = {
+            "x": 0, "y": 1040, "w": 1920, "h": 40,
+        }
+        target, anchor = controller._resolve_target()
+        assert target is not None
+        assert target["title"] == "min"
+        assert target["bbox"] == (0, 1040, 1920, 40)
+        assert anchor == (0, 1040, 1920, 40)
+        assert controller.wm.get_taskbar_geometry.call_args_list
+        for call in controller.wm.get_taskbar_geometry.call_args_list:
+            assert call.args == (77,)
+
+    def test_closest_skips_maximized_when_behavior_zero(self, controller):
+        controller.target_mode = "closest_window"
+        controller.maximized_behavior = 0
+        controller.overlay.move(0, 0)
+        controller.wm.get_all_windows.return_value = [
+            {"title": "max", "bbox": (0, 0, 100, 100), "maximized": True},
+            {"title": "normal", "bbox": (300, 300, 800, 600)},
+        ]
+        closest = controller._find_closest_window()
+        assert closest["title"] == "normal"
+        target, _anchor = controller._resolve_target()
+        assert target["title"] == "normal"
+
+    def test_mouse_mode_excludes_own_hwnd(self, controller, monkeypatch):
+        monkeypatch.setattr(controller, "_own_hwnd", lambda: 123)
+        controller.target_mode = "mouse_window"
+        controller.wm.get_window_under_cursor.return_value = {
+            "title": "under",
+            "bbox": (100, 100, 400, 300),
+        }
+        target, _anchor = controller._resolve_target()
+        controller.wm.get_window_under_cursor.assert_called_once_with(123)
+        assert target["title"] == "under"
+
+    def test_mouse_mode_self_target_does_not_move(self, controller, monkeypatch):
+        from src.gui.managers.window_sitting import SELF_TARGET
+        monkeypatch.setattr(controller, "_own_hwnd", lambda: 123)
+        controller.config["target"] = "mouse_window"
+        controller._refresh_config()
+        controller._animating = False
+        controller.wm.get_window_under_cursor.return_value = {
+            "title": "self",
+            "hwnd": 123,
+            "bbox": (0, 0, 10, 10),
+        }
+        controller.update()
+        controller.wm.get_window_under_cursor.assert_called_once_with(123)
+        assert controller._animating is False
+        assert controller._get_target_window() is SELF_TARGET
 
     # ── Config reload / animation ────────────────────────────────────────────
 

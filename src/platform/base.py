@@ -48,8 +48,10 @@ class PlatformAdapter(ABC):
         """Enumerated windows; degraded value: []."""
 
     @abstractmethod
-    def get_window_under_cursor(self) -> Optional[WindowInfo]:
-        """Window under the mouse cursor; degraded value: None."""
+    def get_window_under_cursor(
+        self, exclude_hwnd: int | None = None
+    ) -> Optional[WindowInfo]:
+        """Window under the cursor, skipping exclude_hwnd; degraded value: None."""
 
     @abstractmethod
     def get_idle_time_ms(self) -> int:
@@ -58,6 +60,12 @@ class PlatformAdapter(ABC):
     @abstractmethod
     def taskbar_is_autohide(self) -> Optional[bool]:
         """Whether the taskbar is auto-hidden; degraded value: None."""
+
+    @abstractmethod
+    def get_taskbar_geometry(
+        self, hwnd: int | None = None
+    ) -> Optional[tuple[int, int, int, int]]:
+        """Taskbar rect (x, y, w, h) on hwnd's monitor; degraded value: None."""
 
     @abstractmethod
     def force_taskbar_entry(self, hwnd: int) -> bool:
