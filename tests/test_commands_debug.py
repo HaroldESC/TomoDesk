@@ -47,3 +47,23 @@ def test_debug_saves_config(mock_i18n, mocker):
     cmd_debug("on", None, config, i18n=mock_i18n)
 
     save_config.assert_called_once_with(config)
+
+
+def test_debug_command_clears_session_override(mock_i18n, mocker):
+    from src.config.runtime_flags import (
+        clear_debug_prompts_override,
+        debug_prompts_enabled,
+        set_debug_prompts_override,
+    )
+
+    mocker.patch("src.system.commands.save_config")
+    config = {"logs": {"debug_prompts": False}}
+    set_debug_prompts_override(True)
+    try:
+        cmd_debug("off", None, config, i18n=mock_i18n)
+        assert debug_prompts_enabled(config) is False
+        set_debug_prompts_override(True)
+        cmd_debug("on", None, config, i18n=mock_i18n)
+        assert debug_prompts_enabled(config) is True
+    finally:
+        clear_debug_prompts_override()

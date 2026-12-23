@@ -19,6 +19,7 @@ from src.gui.windows.notes_dialog import NotesDialog
 from src.gui.windows.reminders_dialog import RemindersDialog
 from src.gui.windows.settings_dialog import SettingsDialog
 from src.gui.styles.styles import get_style_set
+from src.llm.provider_specs import build_provider_info, get_provider_label
 from src import __version__
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ _WINDOW_GEOMETRY_KEY = "window_geometry"
 class MainWindow(QMainWindow):
     _assistant_message_signal = Signal(str)
     _system_message_signal = Signal(str)
+    _provider_status_signal = Signal()
 
     #: Iconos en la barra de estado (``ui.status_icons``), desactivados por
     #: defecto. Se fija por instancia en ``_setup_status_bar``.
@@ -47,6 +49,7 @@ class MainWindow(QMainWindow):
         reminder_checker=None,
         i18n=None,
         overlay=None,
+        provider_runtime=None,
     ):
         super().__init__()
         self.config = config
@@ -59,6 +62,7 @@ class MainWindow(QMainWindow):
         self.reminder_checker = reminder_checker
         self.i18n = i18n
         self.overlay = overlay
+        self.provider_runtime = provider_runtime
 
         name = config['personality']['name']
         self.setWindowTitle(self.i18n.t("app.title", name=name))
@@ -83,6 +87,7 @@ class MainWindow(QMainWindow):
 
         self._assistant_message_signal.connect(self.add_assistant_message)
         self._system_message_signal.connect(self.add_system_message)
+        self._provider_status_signal.connect(self._update_provider_status)
 
         self.add_system_message(self.i18n.t("status.ready_message", name=name))
 
@@ -199,6 +204,11 @@ class MainWindow(QMainWindow):
         self.mood_label.setStyleSheet("padding-right: 8px;")
         self.status.addWidget(self.mood_label, stretch=1)
 
+        self._provider_label = QLabel("")
+        self._provider_label.setStyleSheet("padding-left: 4px; padding-right: 8px;")
+        self.status.addPermanentWidget(self._provider_label)
+        self._update_provider_status()
+
         self._mode_label = QLabel("")
         self._mode_label.setStyleSheet("padding-left: 4px;")
         self.status.addPermanentWidget(self._mode_label)
@@ -213,6 +223,110 @@ class MainWindow(QMainWindow):
         """
         self._status_icons_enabled = bool(enabled)
         self._update_status_message()
+
+    def _tr(self, key: str, fallback: str, **kwargs) -> str:
+        text = self.i18n.t(key, **kwargs)
+        if text != key:
+            return text
+        return fallback.format(**kwargs) if kwargs else fallback
+
+    def _provider_info(self):
+        if self.provider_runtime is not None:
+            try:
+                return self.provider_runtime.describe()
+            except Exception:
+                logger.debug("Could not describe active provider", exc_info=True)
+        return build_provider_info(self.config)
+
+    def _provider_name(self, provider_id: str) -> str:
+        fallback = get_provider_label(provider_id)
+        return self._tr(f"providers.{provider_id}", fallback)
+
+    def _provider_tooltip(self, info) -> str:
+        lines = [
+            self._tr(
+                "providers.tooltip_provider",
+                "Provider: {value}",
+                value=self._provider_name(info.kind),
+            ),
+            self._tr(
+                "providers.tooltip_model",
+                "Model: {value}",
+                value=info.model or "-",
+            ),
+        ]
+        if info.endpoint:
+            lines.append(
+                self._tr(
+                    "providers.tooltip_endpoint",
+                    "Endpoint: {value}",
+                    value=info.endpoint,
+                )
+            )
+        temperature = (
+            self._tr("providers.temperature_default", "Provider default")
+            if info.temperature is None
+            else f"{info.temperature:g}"
+        )
+        context = (
+            self._tr("providers.context_managed", "Managed by provider")
+            if info.context_length is None
+            else str(info.context_length)
+        )
+        if info.available is True:
+            availability = self._tr("providers.available", "Available")
+        elif info.available is False:
+            availability = self._tr("providers.unavailable", "Unavailable")
+        else:
+            availability = self._tr("providers.checking", "Not checked yet")
+        lines.extend([
+            self._tr(
+                "providers.tooltip_temperature",
+                "Temperature: {value}",
+                value=temperature,
+            ),
+            self._tr(
+                "providers.tooltip_context",
+                "Context: {value}",
+                value=context,
+            ),
+            self._tr(
+                "providers.tooltip_status",
+                "Status: {value}",
+                value=availability,
+            ),
+        ])
+        return "\n".join(lines)
+
+    def _update_provider_status(self):
+        if not hasattr(self, "_provider_label"):
+            return
+        info = self._provider_info()
+        provider_name = self._provider_name(info.kind)
+        text = self._tr(
+            "status.provider_indicator",
+            "{provider} · {model}",
+            provider=provider_name,
+            model=info.model or "-",
+        )
+        self._provider_label.setText(text)
+        self._provider_label.setToolTip(self._provider_tooltip(info))
+
+    def _on_provider_changed(self, info=None):
+        self._update_provider_status()
+        runtime = self.provider_runtime
+        if runtime is None:
+            return
+
+        def _check():
+            try:
+                runtime.is_available()
+            except Exception:
+                logger.debug("Provider availability check failed", exc_info=True)
+
+        # El estado se refresca en el siguiente tick del temporizador de la
+        # barra de estado; no se emiten senales Qt desde un hilo Python.
+        threading.Thread(target=_check, daemon=True).start()
 
     def _update_status_message(self):
         if not self.state_manager:
@@ -258,6 +372,7 @@ class MainWindow(QMainWindow):
                 for key in ("happiness", "energy", "curiosity", "closeness", "connection")
             )
         )
+        self._update_provider_status()
 
         if self.proactive_engine:
             try:
@@ -412,10 +527,12 @@ class MainWindow(QMainWindow):
             return
         dialog = SettingsDialog(self.config, self.proactive_engine, self, self.i18n,
                                 styles=self._styles,
-                                context_manager=self.overlay.context_manager if self.overlay else None)
+                                context_manager=self.overlay.context_manager if self.overlay else None,
+                                provider_runtime=self.provider_runtime)
         dialog.sprite_changed.connect(self.reload_sprite)
         dialog.language_changed.connect(self._apply_language)
         dialog.character_changed.connect(self._apply_character_name)
+        dialog.provider_changed.connect(self._on_provider_changed)
         dialog.finished.connect(lambda: self._on_settings_closed(dialog))
         self._settings_dialog = dialog
         dialog.show()
@@ -435,11 +552,13 @@ class MainWindow(QMainWindow):
         self._update_status_message()
 
     def _show_about(self):
+        info = self._provider_info()
         QMessageBox.about(
             self,
             self.i18n.t("app.about_title"),
             f"<h3>TomoDesk v{__version__}</h3>"
-            f"<p>{self.i18n.t('app.about_text', name=self.config['personality']['name'], model=self.config['llm']['model'], version=__version__)}</p>"
+            f"<p>{self.i18n.t('app.about_text', name=self.config['personality']['name'], model=info.model or self.config.get('llm', {}).get('model', ''), version=__version__)}</p>"
+            f"<p>{self.i18n.t('app.about_provider', provider=self._provider_name(info.kind))}</p>"
             f"<hr><p><small>{self.i18n.t('app.about_powered_by')}</small></p>"
             f"<p><small>{self.i18n.t('app.model_license_note')}</small></p>",
         )
@@ -543,6 +662,7 @@ class MainWindow(QMainWindow):
         self._help_menu.setTitle(self.i18n.t("menu.help.title"))
         self._guide_action.setText(self.i18n.t("menu.help.guide"))
         self._about_action.setText(self.i18n.t("menu.help.about"))
+        self._update_provider_status()
         self._update_status_message()
 
     def showEvent(self, event):

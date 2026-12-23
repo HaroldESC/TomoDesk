@@ -4,6 +4,9 @@ from typing import Dict, Generator, List
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TEMPERATURE = 0.8
+DEFAULT_TIMEOUT = 60
+
 
 class LLMError(Exception):
     """Raised when the LLM provider fails to generate a response."""
@@ -38,6 +41,10 @@ class LLMProvider(ABC):
     def is_available(self) -> bool:
         pass
 
+    def close(self) -> None:
+        """Libera recursos nativos si el proveedor los mantiene."""
+        return None
+
 
 class OllamaProvider(LLMProvider):
     @staticmethod
@@ -59,20 +66,43 @@ class OllamaProvider(LLMProvider):
         model: str,
         endpoint: str = "http://localhost:11434",
         max_requests_per_minute: int = 60,
+        temperature: float | None = DEFAULT_TEMPERATURE,
+        num_ctx: int | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
     ):
         super().__init__(max_requests_per_minute)
         import ollama
 
         self.model = model
         self._endpoint = endpoint
-        self._client = ollama.Client(host=endpoint)
+        self.temperature = temperature
+        self.num_ctx = num_ctx
+        self._timeout = timeout
+        try:
+            self._client = ollama.Client(host=endpoint, timeout=timeout)
+        except TypeError:
+            # Compatibilidad con versiones antiguas del cliente sin timeout.
+            self._client = ollama.Client(host=endpoint)
+
+    def _request_options(self) -> dict:
+        options: dict = {}
+        if self.temperature is not None:
+            options["temperature"] = self.temperature
+        if self.num_ctx is not None:
+            options["num_ctx"] = int(self.num_ctx)
+        return options
+
+    def _chat_kwargs(self, messages, *, stream: bool) -> dict:
+        kwargs = {"model": self.model, "messages": messages, "stream": stream}
+        options = self._request_options()
+        if options:
+            kwargs["options"] = options
+        return kwargs
 
     def generate(self, messages: List[Dict[str, str]]) -> str:
         self._throttle()
         try:
-            response = self._client.chat(
-                model=self.model, messages=messages, stream=False
-            )
+            response = self._client.chat(**self._chat_kwargs(messages, stream=False))
             return response["message"]["content"]
         except self._ollama_response_error():
             logger.error("Ollama ResponseError while generating")
@@ -90,7 +120,7 @@ class OllamaProvider(LLMProvider):
         self._throttle()
         try:
             stream = self._client.chat(
-                model=self.model, messages=messages, stream=True
+                **self._chat_kwargs(messages, stream=True)
             )
             for chunk in stream:
                 yield chunk["message"]["content"]
@@ -118,6 +148,14 @@ class OllamaProvider(LLMProvider):
             return False
 
 
+def normalize_openai_base_url(endpoint: str) -> str:
+    """Anade ``/v1`` si el endpoint OpenAI-compatible no lo incluye."""
+    base_url = endpoint.rstrip("/")
+    if not base_url.endswith("/v1"):
+        base_url += "/v1"
+    return base_url
+
+
 class OpenAICompatibleProvider(LLMProvider):
     def __init__(
         self,
@@ -125,6 +163,8 @@ class OpenAICompatibleProvider(LLMProvider):
         endpoint: str,
         api_key: str = None,
         max_requests_per_minute: int = 60,
+        temperature: float | None = DEFAULT_TEMPERATURE,
+        timeout: float = DEFAULT_TIMEOUT,
     ):
         try:
             from openai import OpenAI
@@ -135,14 +175,25 @@ class OpenAICompatibleProvider(LLMProvider):
             )
         super().__init__(max_requests_per_minute)
         self.model = model
-        base_url = endpoint.rstrip("/")
-        if not base_url.endswith("/v1"):
-            base_url += "/v1"
+        self.temperature = temperature
+        self._timeout = timeout
+        base_url = normalize_openai_base_url(endpoint)
         self.client = OpenAI(
             base_url=base_url,
             api_key=api_key or "not-needed",
+            timeout=timeout,
         )
-        logger.info(f"OpenAICompatibleProvider initialized: {endpoint} (model: {model})")
+        logger.info(
+            "OpenAICompatibleProvider initialized: %s (model: %s)",
+            endpoint,
+            model,
+        )
+
+    def _generation_kwargs(self) -> dict:
+        kwargs = {}
+        if self.temperature is not None:
+            kwargs["temperature"] = self.temperature
+        return kwargs
 
     def generate(self, messages: List[Dict[str, str]]) -> str:
         self._throttle()
@@ -151,7 +202,8 @@ class OpenAICompatibleProvider(LLMProvider):
                 model=self.model,
                 messages=messages,
                 stream=False,
-                timeout=60,
+                timeout=self._timeout,
+                **self._generation_kwargs(),
             )
             return response.choices[0].message.content or ""
         except Exception as e:
@@ -165,7 +217,8 @@ class OpenAICompatibleProvider(LLMProvider):
                 model=self.model,
                 messages=messages,
                 stream=True,
-                timeout=60,
+                timeout=self._timeout,
+                **self._generation_kwargs(),
             )
             for chunk in stream:
                 if chunk.choices[0].delta.content:
@@ -187,11 +240,26 @@ def create_provider(config: Dict, api_key: str | None = None) -> LLMProvider:
     llm_config = config["llm"]
     provider_type = llm_config["provider"]
     max_requests_per_minute = llm_config.get("max_requests_per_minute", 60)
+    temperature = llm_config.get("temperature", DEFAULT_TEMPERATURE)
+    if temperature is not None:
+        try:
+            temperature = float(temperature)
+        except (TypeError, ValueError):
+            temperature = DEFAULT_TEMPERATURE
+    timeout = llm_config.get("timeout", DEFAULT_TIMEOUT)
+    try:
+        timeout = float(timeout)
+    except (TypeError, ValueError):
+        timeout = DEFAULT_TIMEOUT
     if provider_type == "ollama":
+        ollama_cfg = llm_config.get("ollama", {}) or {}
         return OllamaProvider(
             model=llm_config["model"],
             endpoint=llm_config["endpoint"],
             max_requests_per_minute=max_requests_per_minute,
+            temperature=temperature,
+            num_ctx=ollama_cfg.get("num_ctx"),
+            timeout=timeout,
         )
     elif provider_type == "openai_compatible":
         endpoint = llm_config["endpoint"]
@@ -204,6 +272,8 @@ def create_provider(config: Dict, api_key: str | None = None) -> LLMProvider:
             endpoint=endpoint,
             api_key=api_key or "not-needed",
             max_requests_per_minute=max_requests_per_minute,
+            temperature=temperature,
+            timeout=timeout,
         )
     elif provider_type == "llama_cpp":
         from src.config import paths
@@ -222,6 +292,7 @@ def create_provider(config: Dict, api_key: str | None = None) -> LLMProvider:
             model_path=model_path,
             n_ctx=n_ctx,
             max_requests_per_minute=max_requests_per_minute,
+            temperature=temperature,
             **kwargs,
         )
     else:

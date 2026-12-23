@@ -4,7 +4,8 @@
     "about_title": "Acerca de TomoDesk",
     "about_text": "TomoDesk v{version}\n\nCompañero de escritorio y agente IA\n\nPersonaje: {name}\nModelo: {model}\n\nUn compañero privado y local.",
     "about_powered_by": "Desarrollado con PySide6 y Ollama",
-    "model_license_note": "Los modelos de chat pueden tener su propia licencia (p. ej. Meta Llama 3.2 usa la Licencia de Comunidad Llama, no MIT). Ver README para más detalles."
+    "model_license_note": "Los modelos de chat pueden tener su propia licencia (p. ej. Meta Llama 3.2 usa la Licencia de Comunidad Llama, no MIT). Ver README para más detalles.",
+    "about_provider": "Proveedor: {provider}"
   },
   "menu": {
     "exit": "S&alir",
@@ -330,7 +331,7 @@
       "cancel": "Cancelar",
       "model_already_downloaded": "El modelo ya está descargado.",
       "model_downloaded": "Modelo descargado en {path}.",
-      "model_downloaded_provider": "El proveedor cambiará a llama.cpp local. Pulsa Guardar y reinicia TomoDesk para que el cambio tenga efecto.",
+      "model_downloaded_provider": "El proveedor cambia a llama.cpp local. Pulsa Guardar para aplicar el cambio sin reiniciar.",
       "model_download_error": "Error en la descarga: {error}",
       "llama_license_note": "El modelo descargado (Meta Llama 3.2) se distribuye bajo la Licencia de Comunidad Llama, no MIT. Ver README para más detalles.",
       "llama_cpp_unavailable": "Este binario no incluye el motor de IA local (llama.cpp), así que descargar el modelo no serviría. Elige Ollama o una API externa.",
@@ -377,7 +378,19 @@
       "discard_title": "¿Descartar los cambios?",
       "discard_body": "Hay cambios sin guardar. ¿Cerrar sin guardarlos?",
       "discard_confirm": "Descartar",
-      "discard_cancel": "Seguir editando"
+      "discard_cancel": "Seguir editando",
+      "provider_apply_error": "No se pudo aplicar el proveedor: {error}",
+      "active_provider": "Proveedor activo: {provider} ? {model}",
+      "validate_provider": "Probar conexi?n",
+      "discover_models": "Descubrir",
+      "detect_local_models": "Detectar",
+      "local_models": "Modelos locales:",
+      "ollama_ctx": "Ventana de contexto:",
+      "tip_ollama_ctx": "Ventana de contexto enviada a Ollama como num_ctx. D?jalo en Auto para usar el valor del modelo.",
+      "temperature": "Temperatura:",
+      "temperature_default": "Valor del proveedor",
+      "tip_llm_temperature": "Creatividad de las respuestas. Valores bajos son m?s predecibles; valores altos son m?s variados.",
+      "tip_llm_temperature_default": "No enviar temperatura y dejar que el proveedor use su valor por defecto."
     }
   },
   "prompts": {
@@ -417,7 +430,8 @@
     "tired": "{name} está cansado... ¿hora de un descanso?",
     "radiant": "{name} está radiante hoy ✨",
     "curious": "{name} tiene curiosidad por lo que haces...",
-    "listening": "{name} está escuchando."
+    "listening": "{name} está escuchando.",
+    "provider_indicator": "{provider} ? {model}"
   },
   "tray": {
     "welcome_title": "TomoDesk",
@@ -472,6 +486,47 @@
     "next": "Siguiente",
     "finish": "Finalizar",
     "cancel": "Cancelar",
-    "cancelling": "Cancelando..."
+    "cancelling": "Cancelando...",
+    "one_step_body": "Elige c?mo usar? TomoDesk la IA. La IA local es la opci?n recomendada y se ejecuta en tu equipo; los proveedores externos necesitan un servidor o una clave API.",
+    "use_local": "Usar IA local",
+    "download_and_start": "Descargar y empezar",
+    "apply_error": "No se pudo iniciar el proveedor seleccionado: {error}"
+  },
+  "providers": {
+    "ollama": "Ollama",
+    "openai_compatible": "Compatible con OpenAI",
+    "llama_cpp": "llama.cpp (local)",
+    "temperature_default": "Valor por defecto del proveedor",
+    "context_managed": "Gestionado por el proveedor",
+    "context_auto": "Auto (valor del proveedor)",
+    "available": "Disponible",
+    "unavailable": "No disponible",
+    "checking": "Sin comprobar",
+    "tooltip_provider": "Proveedor: {value}",
+    "tooltip_model": "Modelo: {value}",
+    "tooltip_endpoint": "Endpoint: {value}",
+    "tooltip_temperature": "Temperatura: {value}",
+    "tooltip_context": "Contexto: {value}",
+    "tooltip_status": "Estado: {value}",
+    "validation": {
+      "ok": "Conexi?n correcta. Modelo disponible.",
+      "discovery_unsupported": "El endpoint responde, pero no ofrece una lista de modelos.",
+      "invalid_endpoint": "Ingresa un endpoint http(s) v?lido.",
+      "missing_model": "Ingresa o elige un modelo.",
+      "unreachable": "No se pudo conectar con el endpoint del proveedor.",
+      "timeout": "El proveedor no respondi? a tiempo.",
+      "auth_failed": "Fall? la autenticaci?n. Revisa la clave API.",
+      "not_found": "Endpoint no encontrado. Revisa la URL (suele terminar en /v1).",
+      "rate_limited": "El proveedor limit? la petici?n (HTTP 429).",
+      "model_not_found": "El endpoint funciona, pero el modelo no aparece en la lista.",
+      "llama_unavailable": "Este binario no incluye el motor de IA local (llama.cpp).",
+      "model_missing": "No se encontr? el archivo GGUF: {detail}",
+      "invalid_gguf": "El archivo no es un modelo GGUF v?lido: {detail}",
+      "error": "Fall? la comprobaci?n de conexi?n. Consulta el registro.",
+      "checking": "Comprobando conexi?n...",
+      "discovering": "Descubriendo modelos...",
+      "discovered": "Se encontraron {count} modelo(s).",
+      "no_local_models": "No se encontraron modelos GGUF locales."
+    }
   }
 }

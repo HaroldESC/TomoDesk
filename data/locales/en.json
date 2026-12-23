@@ -4,7 +4,8 @@
     "about_title": "About TomoDesk",
     "about_text": "TomoDesk v{version}\n\nDesktop Companion & AI Agent\n\nCharacter: {name}\nModel: {model}\n\nA private, local-first desktop companion.",
     "about_powered_by": "Powered by PySide6 and Ollama",
-    "model_license_note": "Chat models may carry their own licenses (e.g. Meta Llama 3.2 uses the Llama Community License, not MIT). See README for details."
+    "model_license_note": "Chat models may carry their own licenses (e.g. Meta Llama 3.2 uses the Llama Community License, not MIT). See README for details.",
+    "about_provider": "Provider: {provider}"
   },
   "menu": {
     "exit": "E&xit",
@@ -330,7 +331,7 @@
       "cancel": "Cancel",
       "model_already_downloaded": "The model is already downloaded.",
       "model_downloaded": "Model downloaded to {path}.",
-      "model_downloaded_provider": "The provider switches to local llama.cpp. Click Save and restart TomoDesk for the change to take effect.",
+      "model_downloaded_provider": "The provider switches to local llama.cpp. Click Save to apply the change without restarting.",
       "model_download_error": "Download failed: {error}",
       "llama_license_note": "The downloaded model (Meta Llama 3.2) is licensed under the Llama Community License, not MIT. See README for details.",
       "llama_cpp_unavailable": "This build does not include the local AI engine (llama.cpp), so downloading the model would be pointless. Choose Ollama or an external API.",
@@ -377,7 +378,19 @@
       "discard_title": "Discard changes?",
       "discard_body": "There are unsaved changes. Close without saving?",
       "discard_confirm": "Discard",
-      "discard_cancel": "Keep editing"
+      "discard_cancel": "Keep editing",
+      "provider_apply_error": "Could not apply the provider: {error}",
+      "active_provider": "Active provider: {provider} ? {model}",
+      "validate_provider": "Test connection",
+      "discover_models": "Discover",
+      "detect_local_models": "Detect",
+      "local_models": "Local models:",
+      "ollama_ctx": "Context window:",
+      "tip_ollama_ctx": "Context window sent to Ollama as num_ctx. Leave it at Auto to use the model default.",
+      "temperature": "Temperature:",
+      "temperature_default": "Provider default",
+      "tip_llm_temperature": "Creativity of the responses. Lower values are more predictable; higher values are more varied.",
+      "tip_llm_temperature_default": "Do not send a temperature and let the provider use its own default."
     }
   },
   "prompts": {
@@ -417,7 +430,8 @@
     "tired": "{name} is tired... time for a break?",
     "radiant": "{name} is radiant today ✨",
     "curious": "{name} is curious about what you're doing...",
-    "listening": "{name} is listening."
+    "listening": "{name} is listening.",
+    "provider_indicator": "{provider} ? {model}"
   },
   "tray": {
     "welcome_title": "TomoDesk",
@@ -472,6 +486,47 @@
     "next": "Next",
     "finish": "Finish",
     "cancel": "Cancel",
-    "cancelling": "Cancelling..."
+    "cancelling": "Cancelling...",
+    "one_step_body": "Choose how TomoDesk will use AI. Local AI is recommended and runs on your computer; external providers need a server or API key.",
+    "use_local": "Use local AI",
+    "download_and_start": "Download and start",
+    "apply_error": "Could not start the selected provider: {error}"
+  },
+  "providers": {
+    "ollama": "Ollama",
+    "openai_compatible": "OpenAI-compatible",
+    "llama_cpp": "llama.cpp (local)",
+    "temperature_default": "Provider default",
+    "context_managed": "Managed by provider",
+    "context_auto": "Auto (provider default)",
+    "available": "Available",
+    "unavailable": "Unavailable",
+    "checking": "Not checked yet",
+    "tooltip_provider": "Provider: {value}",
+    "tooltip_model": "Model: {value}",
+    "tooltip_endpoint": "Endpoint: {value}",
+    "tooltip_temperature": "Temperature: {value}",
+    "tooltip_context": "Context: {value}",
+    "tooltip_status": "Status: {value}",
+    "validation": {
+      "ok": "Connection OK. Model available.",
+      "discovery_unsupported": "The endpoint is reachable, but it does not expose a model list.",
+      "invalid_endpoint": "Enter a valid http(s) endpoint.",
+      "missing_model": "Enter or choose a model.",
+      "unreachable": "Could not reach the provider endpoint.",
+      "timeout": "The provider did not answer in time.",
+      "auth_failed": "Authentication failed. Check the API key.",
+      "not_found": "Endpoint not found. Check the URL (it usually ends in /v1).",
+      "rate_limited": "The provider rate-limited the request (HTTP 429).",
+      "model_not_found": "The endpoint works, but the model was not listed.",
+      "llama_unavailable": "This build does not include the local AI engine (llama.cpp).",
+      "model_missing": "The GGUF file was not found: {detail}",
+      "invalid_gguf": "The file is not a valid GGUF model: {detail}",
+      "error": "The connection check failed. See the log for details.",
+      "checking": "Checking connection...",
+      "discovering": "Discovering models...",
+      "discovered": "Found {count} model(s).",
+      "no_local_models": "No local GGUF models were found."
+    }
   }
 }

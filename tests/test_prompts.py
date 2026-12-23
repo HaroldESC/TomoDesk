@@ -182,3 +182,94 @@ def test_build_messages_debug_prompt_off_by_default(
         builder.build_messages("Hello")
 
     assert "PROMPT" not in caplog.text
+
+
+def test_debug_prompt_includes_provider_temperature_and_context(
+    config, mock_context_builder, mock_memory_manager, caplog
+):
+    config["logs"] = {"debug_prompts": True}
+    config["llm"] = {
+        "provider": "llama_cpp",
+        "temperature": 0.8,
+        "llama_cpp": {
+            "model_path": "data/models/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+            "n_ctx": 4096,
+        },
+    }
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+
+    with caplog.at_level(logging.INFO, logger="src.llm.prompts"):
+        builder.build_messages("Hello")
+
+    text = caplog.text
+    assert "provider: llama_cpp" in text
+    assert "model: Llama-3.2-1B-Instruct-Q4_K_M.gguf" in text
+    assert "temperature: 0.8" in text
+    assert "context_length: 4096" in text
+    assert "prompt_messages:" in text
+    assert "prompt_chars:" in text
+
+
+def test_debug_prompt_reports_provider_default_temperature_and_managed_context(
+    config, mock_context_builder, mock_memory_manager, caplog
+):
+    config["logs"] = {"debug_prompts": True}
+    config["llm"] = {
+        "provider": "openai_compatible",
+        "model": "gpt-x",
+        "endpoint": "https://user:pass@api.example.com/v1?token=secret",
+        "temperature": None,
+    }
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+
+    with caplog.at_level(logging.INFO, logger="src.llm.prompts"):
+        builder.build_messages("Hello")
+
+    text = caplog.text
+    assert "temperature: provider-default" in text
+    assert "context_length: provider-managed" in text
+    assert "endpoint: https://api.example.com/v1" in text
+    assert "pass" not in text
+    assert "secret" not in text
+
+
+def test_debug_prompt_uses_runtime_info(config, mock_context_builder, mock_memory_manager, caplog):
+    from src.llm.provider_specs import ProviderInfo
+
+    config["logs"] = {"debug_prompts": True}
+    runtime = MagicMock()
+    runtime.describe.return_value = ProviderInfo(
+        kind="ollama",
+        model="qwen2.5:7b",
+        endpoint="http://localhost:11434",
+        temperature=None,
+        context_length=8192,
+    )
+    builder = PromptBuilder(
+        config, mock_context_builder, mock_memory_manager, provider_runtime=runtime
+    )
+    with caplog.at_level(logging.INFO, logger="src.llm.prompts"):
+        builder.build_messages("Hello")
+    assert "provider: ollama" in caplog.text
+    assert "model: qwen2.5:7b" in caplog.text
+    assert "context_length: 8192" in caplog.text
+
+
+def test_runtime_debug_override_does_not_modify_config(
+    config, mock_context_builder, mock_memory_manager, caplog
+):
+    from src.config.runtime_flags import (
+        clear_debug_prompts_override,
+        set_debug_prompts_override,
+    )
+
+    config["logs"] = {"debug_prompts": False}
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    set_debug_prompts_override(True)
+    try:
+        with caplog.at_level(logging.INFO, logger="src.llm.prompts"):
+            builder.build_messages("Hello")
+        assert "PROMPT (chat)" in caplog.text
+        assert config["logs"]["debug_prompts"] is False
+    finally:
+        clear_debug_prompts_override()

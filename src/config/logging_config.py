@@ -15,6 +15,7 @@ _CONSOLE_LEVELS: dict[str, int] = {
     "ERROR": logging.ERROR,
 }
 _console_level: int = logging.INFO
+_console_level_override: int | None = None
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,20 @@ def _resolve_console_level(level: str) -> int:
     return logging.INFO
 
 
+def set_console_level_override(level: str | None) -> None:
+    """Fija el nivel de consola para esta sesion (``None`` lo desactiva).
+
+    Lo usa ``--verbose``/``--debug``: el override tiene prioridad sobre
+    ``logs.level`` aunque Ajustes vuelva a llamar a ``apply_log_level``.
+    """
+    global _console_level_override
+    if level is None:
+        _console_level_override = None
+        return
+    normalized = str(level).strip().upper()
+    _console_level_override = _CONSOLE_LEVELS.get(normalized, logging.DEBUG)
+
+
 def apply_log_level(level: str) -> None:
     """Aplica ``logs.level`` al handler de consola en caliente.
 
@@ -40,10 +55,13 @@ def apply_log_level(level: str) -> None:
     """
     global _console_level
     resolved = _resolve_console_level(level)
-    _console_level = resolved
+    if _console_level_override is not None:
+        _console_level = _console_level_override
+    else:
+        _console_level = resolved
     for handler in logging.getLogger().handlers:
         if getattr(handler, _CONSOLE_HANDLER_ATTR, False):
-            handler.setLevel(resolved)
+            handler.setLevel(_console_level)
 
 
 _SENSITIVE_PATTERNS: list[tuple[str, str]] = [

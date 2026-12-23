@@ -570,6 +570,11 @@ def cmd_debug(args, memory_manager, config, **kwargs) -> Tuple[Optional[str], bo
 
     logs["debug_prompts"] = enable
 
+    # Un cambio explicito del usuario manda sobre --debug de esta sesion.
+    from src.config.runtime_flags import clear_debug_prompts_override
+
+    clear_debug_prompts_override()
+
     try:
         save_config(config)
     except Exception:

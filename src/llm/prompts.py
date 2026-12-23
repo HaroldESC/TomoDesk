@@ -1,15 +1,26 @@
 import logging
 from typing import Dict, List
 
+from src.config.runtime_flags import debug_prompts_enabled
+from src.llm.provider_specs import build_provider_info
+
 logger = logging.getLogger(__name__)
 
 
 class PromptBuilder:
-    def __init__(self, config: Dict, context_builder, memory_manager, i18n=None):
+    def __init__(
+        self,
+        config: Dict,
+        context_builder,
+        memory_manager,
+        i18n=None,
+        provider_runtime=None,
+    ):
         self._config = config
         self._context_builder = context_builder
         self._memory_manager = memory_manager
         self._i18n = i18n
+        self._provider_runtime = provider_runtime
 
     def build_messages(
         self,
@@ -94,12 +105,41 @@ class PromptBuilder:
         self._log_prompt(messages, "proactive")
         return messages
 
+    def _provider_info(self):
+        if self._provider_runtime is not None:
+            try:
+                return self._provider_runtime.describe()
+            except Exception:
+                logger.debug("No se pudo describir el proveedor activo", exc_info=True)
+        return build_provider_info(self._config)
+
     def _log_prompt(self, messages: List[Dict[str, str]], label: str) -> None:
-        logs = self._config.get("logs", {})
-        if not logs.get("debug_prompts", False):
+        if not debug_prompts_enabled(self._config):
             return
 
-        block = [f"=== PROMPT ({label}) ==="]
+        info = self._provider_info()
+        prompt_chars = sum(len(str(m.get("content", ""))) for m in messages)
+        temperature = (
+            "provider-default"
+            if info.temperature is None
+            else f"{info.temperature:g}"
+        )
+        context_length = (
+            "provider-managed"
+            if info.context_length is None
+            else str(info.context_length)
+        )
+        block = [
+            f"=== PROMPT ({label}) ===",
+            f"provider: {info.kind}",
+            f"model: {info.model or '-'}",
+            f"temperature: {temperature}",
+            f"context_length: {context_length}",
+            f"prompt_messages: {len(messages)}",
+            f"prompt_chars: {prompt_chars} (~{prompt_chars // 4} tokens est.)",
+        ]
+        if info.endpoint:
+            block.append(f"endpoint: {info.endpoint}")
         for message in messages:
             block.append(f"--- {message.get('role', '?')} ---")
             block.append(str(message.get("content", "")))

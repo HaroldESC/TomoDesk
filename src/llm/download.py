@@ -21,6 +21,7 @@ from typing import Callable
 from urllib.error import HTTPError
 
 from src.config import paths
+from src.llm.model_catalog import CURATED_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +30,14 @@ class DownloadCancelled(Exception):
     """El usuario cancelo una descarga en curso."""
 
 
-# (repo, filename) del GGUF Q4_K_M de llama3.2:1b (~800MB). Se hostea en
-# HuggingFace y NO se sube a Git (licencia de Comunidad Llama). Espejo publico:
-# el repo ggml-org es gated (HTTP 401) sin autenticacion.
-DEFAULT_MODEL_REPO = "bartowski/Llama-3.2-1B-Instruct-GGUF"
-DEFAULT_MODEL_FILE = "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
+# (repo, filename) del GGUF Q4_K_M curado (~800MB). Se hostea en HuggingFace
+# y NO se sube a Git (licencia de Comunidad Llama). Espejo publico: el repo
+# ggml-org es gated (HTTP 401) sin autenticacion.
+DEFAULT_MODEL_REPO = CURATED_MODEL.repo
+DEFAULT_MODEL_FILE = CURATED_MODEL.filename
 
 # Perfil de un modelo valido para python-llama-cpp (placeholder doc).
-MODEL_PROFILE = "llama3.2-1B Instruct (Q4_K_M)"
+MODEL_PROFILE = f"llama3.2-1B Instruct ({CURATED_MODEL.quantization})"
 
 
 def model_dir() -> Path:
@@ -153,16 +154,51 @@ def download_file(
     return dest
 
 
+def is_valid_gguf(path: Path) -> bool:
+    """True si ``path`` es un archivo con cabecera GGUF legible."""
+    try:
+        if not path.is_file():
+            return False
+        with open(path, "rb") as handle:
+            return handle.read(4).lower() == b"gguf"
+    except OSError:
+        return False
+
+
 def download_model(
     config: dict,
     progress: Callable[[int, int], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
 ) -> Path:
-    """Descarga el GGUF configurado a su ruta destino."""
+    """Descarga el GGUF configurado a su ruta destino y valida la cabecera."""
     url = model_url_from_config(config)
     dest = model_path_from_config(config)
     if dest.exists():
+        if not is_valid_gguf(dest):
+            raise ValueError(
+                "El archivo de modelo existente no es un GGUF valido. "
+                f"Eliminalo y vuelve a descargarlo: {dest}"
+            )
         logger.info("El modelo ya existe en %s", dest)
         return dest
     logger.info("Descargando modelo desde %s", url)
-    return download_file(url, dest, progress, should_cancel=should_cancel)
+    result = download_file(url, dest, progress, should_cancel=should_cancel)
+    if not is_valid_gguf(result):
+        try:
+            result.unlink()
+        except OSError:
+            pass
+        raise ValueError("El archivo descargado no es un GGUF valido.")
+    return result
+
+
+def local_gguf_models() -> list[Path]:
+    """Lista los GGUF disponibles en el directorio de modelos del usuario."""
+    directory = model_dir()
+    found: list[Path] = []
+    if directory.is_dir():
+        found.extend(sorted(directory.glob("*.gguf")))
+    default_path = default_model_path()
+    if default_path.exists() and default_path not in found:
+        found.append(default_path)
+    return found

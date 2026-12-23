@@ -5,6 +5,57 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-22
+
+### Added
+
+- First-run experience focused on the embedded llama.cpp provider: fresh
+  configs default to `llama_cpp` (falling back to Ollama when the build omits
+  the runtime), and the one-screen setup wizard downloads the curated GGUF in
+  one click with progress, cancellation and GGUF header validation. The
+  wizard no longer forces an app restart.
+- Dynamic provider settings shared by Settings and the setup wizard: fields
+  shown per provider, per-provider drafts, syntax/live validation of
+  endpoints, API keys and models, model discovery (`/v1/models`, Ollama list
+  and local GGUF scan), connection status and an effective-model panel for the
+  currently active provider.
+- Provider runtime with hot swapping: switching provider, model, endpoint,
+  temperature, context or API key applies live; in-flight requests finish on
+  the previous provider and it is closed when its last call ends. Failed
+  activation keeps the previous provider and restores the configuration.
+- Active provider surfaced safely in the status bar (model/endpoint/temperature/
+  context/status, never secrets), About dialog, Settings, CLI banner and debug
+  logs. Effective model is derived from the active provider (for llama.cpp the
+  GGUF filename rather than the stale `llm.model`).
+- Prompt dumps now include provider, effective model, sanitized endpoint,
+  temperature, context length, message count and approximate prompt size.
+- Real CLI flags `--debug` (verbose logs + prompt dumps) and `--verbose`
+  (DEBUG console logs), applied only to the current run and never persisted.
+- `llm.temperature` (default `0.8`; explicit `null` means provider default) and
+  `llm.ollama.num_ctx` (default `null` = Auto). The configured timeout and
+  temperature are now actually passed to Ollama, OpenAI-compatible and
+  llama.cpp providers.
+- `--debug` / `/debug` / Settings prompt-debug controls share runtime overrides
+  so session flags do not leak into `config.yaml`.
+
+### Changed
+
+- `ProviderSettingsWidget` replaces the static provider block in Settings; the
+  wizard embeds the same network-provider form.
+- `ProviderRuntime` is the provider passed to `ConversationEngine` and
+  `EpisodicSummarizer`, so consumers do not hold a stale provider instance.
+- Downloaded models are rejected if the resulting file lacks a valid GGUF
+  header; corrupt existing files are reported instead of reused.
+- README and local technical spec updated for the new defaults, flags and
+  provider architecture.
+
+### Tests
+
+- New coverage for provider runtime swaps/in-flight requests, validation and
+  discovery clients, dynamic provider widget, single-screen wizard and hot
+  swap/rollback, CLI flags and non-persistence, prompt-dump metadata, and GGUF
+  validation. Full suite: 1649 passed, 1 skipped.
+
 ## [1.9.1] - 2026-12-22
 
 ### Fixed
@@ -453,3 +504,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.8.1]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.8.1
 [1.9.0]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.9.0
 [1.9.1]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.9.1
+[1.10.0]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.10.0

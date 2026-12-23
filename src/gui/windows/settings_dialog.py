@@ -1,3 +1,4 @@
+import copy
 import logging
 import shutil
 import tempfile
@@ -13,8 +14,9 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
 )
 
-from src.config.config import get_config_path, save_config, validate_llm_endpoint
+from src.config.config import get_config_path, save_config
 from src.config.credentials import CredentialManager
+from src.config.runtime_flags import debug_prompts_enabled
 from src.config.paths import (
     bundled_defaults_dir,
     default_sprite_dir,
@@ -28,8 +30,17 @@ from src.gui.managers.window_sitting import FALLBACK_POSITIONS, TARGET_MODES
 from src.gui.sprites.sprite_loader import SpriteLoader
 from src.gui.styles.styles import get_style_set, sprite_preview_qss
 from src.gui.utils import force_taskbar_entry
+from src.gui.widgets.provider_settings import (
+    ModelDownloadWorker,
+    ProviderSettingsWidget,
+)
 from src.gui.widgets.speech_bubble import BubbleStyle
 from src.llm.llama_cpp import is_llama_cpp_available
+from src.llm.provider_specs import (
+    PROVIDER_OPENAI_COMPATIBLE,
+    build_provider_info,
+    get_provider_label,
+)
 from src.personality.personality_pack import packs_root
 from src.platform import PlatformCapabilities, get_platform
 
@@ -61,40 +72,9 @@ _LANGUAGE_LABEL_KEY: dict[str, str] = {
 }
 
 
-class _ModelDownloadWorker(QThread):
-    """Descarga el GGUF en segundo plano sin bloquear el hilo de UI."""
-
-    progress = Signal(int, int)
-    done = Signal(object)
-    error = Signal(str)
-
-    def __init__(self, config, parent=None):
-        super().__init__(parent)
-        self._config = config
-        self._cancelled = False
-
-    def request_cancel(self):
-        self._cancelled = True
-
-    def run(self):
-        from src.llm import download as dl
-
-        def _progress(done, total):
-            if self._cancelled:
-                raise _DownloadCancelled()
-            self.progress.emit(done, total)
-
-        try:
-            dest = dl.download_model(self._config, progress=_progress)
-            self.done.emit(dest)
-        except _DownloadCancelled:
-            self.error.emit("cancelled")
-        except Exception as exc:
-            self.error.emit(str(exc))
-
-
-class _DownloadCancelled(Exception):
-    """Señal interna para abortar una descarga en curso."""
+# Alias compartido con el widget reutilizable (los tests/downstream siguen
+# encontrando el mismo objeto de clase).
+_ModelDownloadWorker = ModelDownloadWorker
 
 
 def _soft_wrap_path(text: str) -> str:
@@ -152,12 +132,14 @@ class SettingsDialog(QDialog):
     sprite_changed = Signal(str)
     language_changed = Signal()
     character_changed = Signal(str)
+    provider_changed = Signal(object)
 
     def __init__(self, config, proactive_engine=None, parent=None, i18n=None, styles=None,
-                 context_manager=None):
+                 context_manager=None, provider_runtime=None):
         super().__init__(parent)
         self.config = config
         self.proactive_engine = proactive_engine
+        self.provider_runtime = provider_runtime
         self.i18n = i18n
         if styles is None:
             styles = get_style_set("light")
@@ -728,219 +710,81 @@ class SettingsDialog(QDialog):
         layout.addStretch()
 
     def _build_mind_llm(self, layout):
-        llm = self.config.get("llm", {})
-
-        self.llm_provider = QComboBox()
-        self.llm_provider.addItems(["ollama", "openai_compatible", "llama_cpp"])
-        self.llm_provider.setCurrentText(llm.get("provider", "ollama"))
-        self._add_row(layout, self.i18n.t("dialogs.settings.provider"), self.llm_provider)
-
-        self.llm_model = QLineEdit(llm.get("model", "llama3.2:1b"))
-        self.llm_model.setToolTip(
-            self.i18n.t("dialogs.settings.tip_llm_model")
+        self.provider_widget = ProviderSettingsWidget(
+            self.config,
+            self.i18n,
+            api_key=_creds.get_secret("llm_api_key") or "",
+            provider_runtime=self.provider_runtime,
+            llama_available=is_llama_cpp_available(),
         )
-        self._add_row(layout, self.i18n.t("dialogs.settings.model"), self.llm_model)
-
-        self.llm_endpoint = QLineEdit(llm.get("endpoint", "http://localhost:11434"))
-        self.llm_endpoint.setToolTip(
-            self.i18n.t("dialogs.settings.tip_llm_endpoint")
-        )
-        self._add_row(layout, self.i18n.t("dialogs.settings.endpoint"), self.llm_endpoint,
-                      aliases=("endpoint", "url", "api"))
-
-        self.llm_api_key = QLineEdit(_creds.get_secret("llm_api_key") or "")
-        self.llm_api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.llm_api_key.setToolTip(
-            self.i18n.t("dialogs.settings.tip_llm_api_key")
-        )
-        self._add_row(layout, self.i18n.t("dialogs.settings.api_key"), self.llm_api_key,
-                      aliases=("api key", "token", "clave"))
-
-        self.llm_timeout = QSpinBox()
-        self.llm_timeout.setRange(5, 300)
-        self.llm_timeout.setSuffix("s")
-        self.llm_timeout.setValue(llm.get("timeout", 60))
-        self.llm_timeout.setToolTip(
-            self.i18n.t("dialogs.settings.tip_llm_timeout")
-        )
-        self._add_row(layout, self.i18n.t("dialogs.settings.llm_timeout"), self.llm_timeout,
-                      aliases=("timeout", "segundos"))
-
-        self._build_llama_cpp(layout)
-
-    def _build_llama_cpp(self, layout):
-        llm_cpp = self.config.get("llm", {}).get("llama_cpp", {}) or {}
-
-        path_row = QHBoxLayout()
-        self.llama_path = QLineEdit(llm_cpp.get("model_path", ""))
-        self.llama_path.setToolTip(
-            self.i18n.t("dialogs.settings.tip_llama_path")
-        )
-        path_row.addWidget(self.llama_path, stretch=1)
-        browse_btn = QPushButton(self.i18n.t("dialogs.settings.browse"))
-        browse_btn.setObjectName("flat")
-        browse_btn.clicked.connect(self._on_browse_llama_path)
-        path_row.addWidget(browse_btn)
-        path_widget = QWidget()
-        path_widget.setLayout(path_row)
-        self._add_row(layout, self.i18n.t("dialogs.settings.model_path"), path_widget,
-                      aliases=("gguf", "llama"))
-
-        self.llama_ctx = QSpinBox()
-        self.llama_ctx.setRange(256, 131072)
-        self.llama_ctx.setSingleStep(512)
-        self.llama_ctx.setValue(llm_cpp.get("n_ctx", 4096))
-        self.llama_ctx.setToolTip(
-            self.i18n.t("dialogs.settings.tip_llama_ctx")
-        )
-        self._add_row(layout, self.i18n.t("dialogs.settings.n_ctx"), self.llama_ctx,
-                      aliases=("n_ctx", "contexto", "context"))
-
-        dl_row = QHBoxLayout()
-        self.llama_download_btn = QPushButton(
-            self.i18n.t("dialogs.settings.download_model")
-        )
-        self.llama_download_btn.setObjectName("flat")
-        self.llama_download_btn.clicked.connect(self._on_download_model)
-        dl_row.addWidget(self.llama_download_btn, stretch=1)
-        dl_widget = QWidget()
-        dl_widget.setLayout(dl_row)
-        self._add_row(layout, self.i18n.t("dialogs.settings.download_model_group"), dl_widget)
-
-        note = QLabel(self.i18n.t("dialogs.settings.llama_license_note"))
-        note.setWordWrap(True)
-        layout.addWidget(note)
-
-        if not is_llama_cpp_available():
-            self.llama_download_btn.setEnabled(False)
-            unavailable = QLabel(
-                self.i18n.t("dialogs.settings.llama_cpp_unavailable")
-            )
-            unavailable.setWordWrap(True)
-            layout.addWidget(unavailable)
+        layout.addWidget(self.provider_widget)
+        pw = self.provider_widget
+        # Atributos historicos del dialogo: apuntan a los controles del widget
+        # para no romper busquedas, tooltips ni tests existentes.
+        self.llm_provider = pw.provider_combo
+        self.llm_model = pw.model_combo
+        self.llm_endpoint = pw.endpoint_edit
+        self.llm_api_key = pw.api_key_edit
+        self.llm_timeout = pw.timeout_spin
+        self.llm_temperature = pw.temperature_spin
+        self.llm_temperature_auto = pw.temperature_auto
+        self.llama_path = pw.llama_path
+        self.llama_ctx = pw.llama_ctx
+        self.llama_download_btn = pw.llama_download_btn
+        pw.model_downloaded.connect(self._on_model_downloaded)
+        pw.download_error.connect(self._on_provider_download_error)
 
     def _on_browse_llama_path(self):
-        current = self.llama_path.text().strip() or ""
-        start = current if current else str(user_resolve("data/models"))
-        path, _ = QFileDialog.getOpenFileName(
-            self, self.i18n.t("dialogs.settings.model_path"), start, "GGUF (*.gguf)"
-        )
-        if path:
-            self.llama_path.setText(path)
+        self.provider_widget._on_browse_llama_path()
 
     def _on_download_model(self):
-        if not is_llama_cpp_available():
-            QMessageBox.information(
-                self,
-                self.i18n.t("dialogs.settings.title"),
-                self.i18n.t("dialogs.settings.llama_cpp_unavailable"),
+        self.provider_widget.start_download()
+
+    def _on_model_downloaded(self, dest):
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle(self.i18n.t("dialogs.settings.title"))
+        box.setText(
+            _soft_wrap_path(
+                self.i18n.t("dialogs.settings.model_downloaded", path=str(dest))
             )
-            return
-
-        from src.llm import download as dl
-
-        dest = dl.model_path_from_config(self.config)
-        if dest.exists():
-            QMessageBox.information(
-                self,
-                self.i18n.t("dialogs.settings.title"),
-                self.i18n.t("dialogs.settings.model_already_downloaded"),
-            )
-            return
-
-        progress = QProgressDialog(
-            self.i18n.t("dialogs.settings.download_progress_title"),
-            self.i18n.t("dialogs.settings.cancel"),
-            0, 100, self,
         )
-        progress.setWindowModality(Qt.WindowModal)
-        progress.setMinimumDuration(0)
-        progress.setValue(0)
+        box.setInformativeText(
+            self.i18n.t("dialogs.settings.model_downloaded_provider")
+        )
+        label = box.findChild(QLabel)
+        if label is not None:
+            label.setWordWrap(True)
+        box.exec()
 
-        worker = _ModelDownloadWorker(self.config, parent=self)
-        self._download_worker = worker
-        self.llama_download_btn.setEnabled(False)
+    def _on_provider_download_error(self, error):
+        if error == "cancelled":
+            return
+        QMessageBox.warning(
+            self,
+            self.i18n.t("dialogs.settings.title"),
+            self.i18n.t("dialogs.settings.model_download_error", error=error),
+        )
 
-        def _on_progress(done, total):
-            if total and total > 0:
-                progress.setRange(0, 100)
-                progress.setValue(int(done * 100 / total))
-                pct = int(done * 100 / total)
-                progress.setLabelText(
-                    f"{pct}% "
-                    + self.i18n.t(
-                        "dialogs.settings.download_bytes", done=done, total=total
-                    )
-                )
-            else:
-                progress.setRange(0, 0)
-                # Sin Content-Length no hay total que ensenar: se muestra 0 en
-                # lugar de inventar un numero (la barra ya es indeterminada).
-                progress.setLabelText(
-                    self.i18n.t(
-                        "dialogs.settings.download_bytes",
-                        done=done, total=total or 0,
-                    )
-                )
+    @property
+    def _download_worker(self):
+        widget = getattr(self, "provider_widget", None)
+        return getattr(widget, "_download_worker", None) if widget else None
 
-        def _on_done(dest):
-            progress.setValue(100)
-            progress.close()
-            self.llama_path.setText(str(dest))
-            self.llm_provider.setCurrentText("llama_cpp")
-            box = QMessageBox(self)
-            box.setIcon(QMessageBox.Information)
-            box.setWindowTitle(self.i18n.t("dialogs.settings.title"))
-            box.setText(
-                _soft_wrap_path(
-                    self.i18n.t("dialogs.settings.model_downloaded", path=str(dest))
-                )
-            )
-            box.setInformativeText(
-                self.i18n.t("dialogs.settings.model_downloaded_provider")
-            )
-            label = box.findChild(QLabel)
-            if label is not None:
-                label.setWordWrap(True)
-            box.exec()
-
-        def _on_error(error):
-            if error == "cancelled":
-                progress.close()
-                return
-            progress.close()
-            QMessageBox.warning(
-                self,
-                self.i18n.t("dialogs.settings.title"),
-                self.i18n.t("dialogs.settings.model_download_error", error=error),
-            )
-
-        worker.progress.connect(_on_progress)
-        worker.done.connect(_on_done)
-        worker.error.connect(_on_error)
-        progress.canceled.connect(worker.request_cancel)
-        worker.finished.connect(lambda: self.llama_download_btn.setEnabled(True))
-        worker.finished.connect(worker.deleteLater)
-        progress.show()
-        worker.start()
+    @_download_worker.setter
+    def _download_worker(self, worker):
+        if getattr(self, "provider_widget", None) is not None:
+            self.provider_widget._download_worker = worker
 
     def _abort_download(self):
-        worker = getattr(self, "_download_worker", None)
-        if worker is None:
-            return
-        try:
-            running = worker.isRunning()
-        except RuntimeError:
-            # El objeto C++ ya se borro: no se puede consultar el estado,
-            # pero si se puede pedir la cancelacion para que el hilo pare.
-            running = True
-        if running:
-            try:
-                worker.request_cancel()
-                worker.wait(3000)
-            except RuntimeError:
-                # El worker murio entre medias; no hay nada que esperar.
-                logger.debug("Download worker already gone", exc_info=True)
+        widget = getattr(self, "provider_widget", None)
+        if widget is not None:
+            widget.abort_download()
+
+    def _shutdown_provider_widget(self):
+        widget = getattr(self, "provider_widget", None)
+        if widget is not None:
+            widget.shutdown()
 
     def closeEvent(self, event):
         if not self._confirm_discard():
@@ -948,6 +792,7 @@ class SettingsDialog(QDialog):
             return
         self._dirty = False
         self._abort_download()
+        self._shutdown_provider_widget()
         super().closeEvent(event)
 
     def reject(self):
@@ -957,6 +802,7 @@ class SettingsDialog(QDialog):
             return
         self._dirty = False
         self._abort_download()
+        self._shutdown_provider_widget()
         super().reject()
 
     def _confirm_discard(self) -> bool:
@@ -1318,10 +1164,11 @@ class SettingsDialog(QDialog):
 
     def _build_advanced_about(self, layout):
         from src import __version__
+        info = self._active_provider_info()
         about_text = QLabel(
             self.i18n.t("app.about_text",
                         name=self.config["personality"]["name"],
-                        model=self.config["llm"]["model"],
+                        model=info.model or self.config.get("llm", {}).get("model", ""),
                         version=__version__)
         )
         about_text.setWordWrap(True)
@@ -1777,11 +1624,56 @@ class SettingsDialog(QDialog):
 
     # ── save ─────────────────────────────────────────────────────────────────
 
+    def _active_provider_info(self):
+        if self.provider_runtime is not None:
+            try:
+                return self.provider_runtime.describe()
+            except Exception:
+                logger.debug("No se pudo describir el proveedor activo", exc_info=True)
+        widget = getattr(self, "provider_widget", None)
+        if widget is not None:
+            try:
+                return widget._initial_active_info()
+            except Exception:
+                pass
+        return build_provider_info(self.config)
+
+    @staticmethod
+    def _restore_config_in_place(target: dict, snapshot: dict) -> None:
+        target.clear()
+        target.update(snapshot)
+
+    def _safe_get_secret(self):
+        try:
+            return _creds.get_secret("llm_api_key")
+        except Exception:
+            return None
+
+    def _safe_restore_secret(self, value):
+        try:
+            if value:
+                _creds.set_secret("llm_api_key", value)
+            else:
+                _creds.delete_secret("llm_api_key")
+        except Exception:
+            logger.debug("No se pudo restaurar la credencial LLM", exc_info=True)
+
+    def _runtime_api_key(self):
+        provider = self.config.get("llm", {}).get("provider")
+        if provider == PROVIDER_OPENAI_COMPATIBLE:
+            return self.provider_widget.api_key()
+        return None
+
     def _save_settings(self):
         # Se valida ANTES de mutar nada: si el endpoint del LLM es inválido
         # la configuración debe quedarse exactamente como estaba.
         if not self._validate_mind():
             return
+
+        old_config = copy.deepcopy(self.config)
+        old_llm = copy.deepcopy(self.config.get("llm", {}))
+        runtime = self.provider_runtime
+        old_api_key = self._safe_get_secret() if runtime is not None else None
 
         new_lang = self.ui_lang.currentData()
         if not new_lang:
@@ -1790,18 +1682,56 @@ class SettingsDialog(QDialog):
 
         self._save_appearance()
         self._save_character()
-        self._save_mind()
+        if not self._save_mind():
+            self._restore_config_in_place(self.config, old_config)
+            return
         self._save_behavior()
         self._save_advanced()
         self._save_context()
 
-        save_config(self.config, get_config_path())
+        swapped = False
+        new_llm = self.config.get("llm", {})
+        new_api_key = self._runtime_api_key() if runtime is not None else None
+        key_changed = (
+            runtime is not None
+            and new_llm.get("provider") == PROVIDER_OPENAI_COMPATIBLE
+            and new_api_key != old_api_key
+        )
+        try:
+            if runtime is not None and (old_llm != new_llm or key_changed):
+                runtime.swap(self.config, api_key=new_api_key)
+                swapped = True
+            save_config(self.config, get_config_path())
+        except Exception as exc:
+            logger.exception("No se pudo aplicar o guardar el proveedor LLM")
+            self._restore_config_in_place(self.config, old_config)
+            if swapped:
+                try:
+                    runtime.swap(self.config, api_key=old_api_key)
+                except Exception:
+                    logger.exception("No se pudo restaurar el proveedor anterior")
+            if runtime is not None:
+                self._safe_restore_secret(old_api_key)
+            QMessageBox.warning(
+                self,
+                self.i18n.t("dialogs.settings.title"),
+                self.i18n.t("dialogs.settings.provider_apply_error", error=str(exc)),
+            )
+            return
 
         from src.config.logging_config import apply_log_level
         apply_log_level(self.config.get("logs", {}).get("level", "INFO"))
 
+        if runtime is not None:
+            info = runtime.describe()
+            self.provider_widget.set_active_info(info)
+        else:
+            info = build_provider_info(self.config)
+            self.provider_widget.refresh_active_info()
+
         # Guardado correcto: ya no hay nada que confirmar al cerrar.
         self._dirty = False
+        self.provider_changed.emit(info)
         self._apply_language_change(new_lang, old_lang)
         self._apply_theme()
         self.close()
@@ -1916,15 +1846,15 @@ class SettingsDialog(QDialog):
                 engine.pack_manager.set_active_pack(None)
 
     def _validate_mind(self) -> bool:
-        """Comprueba el endpoint del LLM sin escribir nada en la config."""
-        endpoint = self.llm_endpoint.text()
-        if self.llm_provider.currentText() == "openai_compatible" and \
-                not validate_llm_endpoint(endpoint):
-            logger.warning("Invalid LLM endpoint URL: %s", endpoint)
+        """Comprueba el borrador del LLM sin escribir nada en la config."""
+        widget = getattr(self, "provider_widget", None)
+        error = widget.validate_syntax() if widget is not None else None
+        if error:
+            logger.warning("Invalid LLM configuration: %s", error)
             QMessageBox.warning(
                 self,
                 self.i18n.t("dialogs.settings.title"),
-                self.i18n.t("dialogs.settings.invalid_endpoint"),
+                error,
             )
             return False
         return True
@@ -1934,24 +1864,20 @@ class SettingsDialog(QDialog):
             return False
 
         llm = self.config.setdefault("llm", {})
-        llm["provider"] = self.llm_provider.currentText()
-        llm["model"] = self.llm_model.text()
-        llm["endpoint"] = self.llm_endpoint.text()
-        llm["timeout"] = self.llm_timeout.value()
+        new_llm = self.provider_widget.build_llm_config(llm)
+        llm.clear()
+        llm.update(new_llm)
 
-        api_key_value = self.llm_api_key.text()
-        if api_key_value:
-            _creds.set_secret("llm_api_key", api_key_value)
-        else:
-            _creds.delete_secret("llm_api_key")
+        provider_id = llm.get("provider")
+        if provider_id == PROVIDER_OPENAI_COMPATIBLE:
+            api_key_value = self.provider_widget.api_key()
+            if api_key_value:
+                _creds.set_secret("llm_api_key", api_key_value)
+            else:
+                _creds.delete_secret("llm_api_key")
 
         if "api_key" in llm:
             del llm["api_key"]
-
-        llm.setdefault("llama_cpp", {})
-        llm["llama_cpp"]["model_path"] = self.llama_path.text().strip() or \
-            "data/models/Llama-3.2-1B-Instruct-Q4_K_M.gguf"
-        llm["llama_cpp"]["n_ctx"] = self.llama_ctx.value()
 
         mem = self.config.setdefault("memory", {})
         mem["max_short_term_messages"] = self.mem_short_term.value()

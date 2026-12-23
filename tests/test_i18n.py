@@ -562,10 +562,15 @@ class TestSettingsTooltips:
     @pytest.mark.parametrize("tip_key", TIP_KEYS)
     def test_tooltip_is_wired_to_a_control(self, tip_key):
         """La clave no puede quedarse huérfana en los locales."""
-        source = (
-            PROJECT_ROOT / "src" / "gui" / "windows" / "settings_dialog.py"
-        ).read_text(encoding="utf-8")
-        assert f"dialogs.settings.{tip_key}" in source, tip_key
+        sources = [
+            (PROJECT_ROOT / "src" / "gui" / "windows" / "settings_dialog.py")
+            .read_text(encoding="utf-8"),
+            (PROJECT_ROOT / "src" / "gui" / "widgets" / "provider_settings.py")
+            .read_text(encoding="utf-8"),
+        ]
+        assert any(
+            f"dialogs.settings.{tip_key}" in source for source in sources
+        ), tip_key
 
     @pytest.mark.parametrize("tip_key", TIP_KEYS)
     def test_tooltip_has_no_placeholder(self, tip_key):

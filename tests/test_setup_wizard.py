@@ -30,19 +30,9 @@ def _config():
     }
 
 
-@pytest.fixture
-def no_size_probe(mocker):
-    return mocker.patch.object(sw, "_SizeWorker")
-
-
 @pytest.fixture(autouse=True)
 def local_engine(mocker):
-    """Mantiene el motor local disponible por defecto.
-
-    El entorno de desarrollo puede tener o no ``llama-cpp-python`` instalado;
-    los tests que simulan un binario sin motor local llaman al setter con
-    ``False`` antes de construir el asistente.
-    """
+    """Mantiene el motor local disponible por defecto."""
     patch = mocker.patch(
         "src.gui.windows.setup_wizard.is_llama_cpp_available",
         return_value=True,
@@ -53,6 +43,16 @@ def local_engine(mocker):
         return patch
 
     return _set
+
+
+@pytest.fixture
+def model_path(tmp_path, monkeypatch):
+    dest = tmp_path / "model.gguf"
+    dest.write_bytes(b"GGUFdata")
+    monkeypatch.setattr(
+        "src.llm.download.model_path_from_config", lambda config: dest
+    )
+    return dest
 
 
 class TestFormatSize:
@@ -90,7 +90,7 @@ class TestTranslateHelper:
             wizard.close()
 
 
-class TestNavigation:
+class TestSingleScreen:
     def test_is_dialog(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
@@ -98,70 +98,57 @@ class TestNavigation:
         finally:
             wizard.close()
 
-    def test_starts_on_welcome(self, qapp, mock_i18n):
-        wizard = SetupWizard(_config(), i18n=mock_i18n)
-        try:
-            assert wizard._stack.currentIndex() == 0
-            assert wizard._back_btn.isEnabled() is False
-        finally:
-            wizard.close()
-
-    def test_default_mode_is_local(self, qapp, mock_i18n):
+    def test_starts_on_local_panel_by_default(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
             assert wizard.selected_mode() == MODE_LOCAL
+            assert wizard._stack.currentIndex() == sw._PANEL_LOCAL
+            assert not hasattr(wizard, "_back_btn")
         finally:
             wizard.close()
 
-    def test_welcome_to_mode(self, qapp, mock_i18n):
+    def test_switching_to_external_shows_inline_form(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
-            wizard._on_next()
-            assert wizard._stack.currentIndex() == 1
-            assert wizard._back_btn.isEnabled() is True
+            wizard._external_radio.click()
+            assert wizard.selected_mode() == MODE_EXTERNAL
+            assert wizard._stack.currentIndex() == sw._PANEL_EXTERNAL
         finally:
             wizard.close()
 
-    def test_local_selection_routes_to_download_page(
-        self, qapp, mock_i18n, no_size_probe
-    ):
+    def test_switching_to_later_shows_later_panel(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
-            wizard._local_radio.setChecked(True)
-            wizard._on_next()
-            wizard._on_next()
-            assert wizard._stack.currentIndex() == 2
+            wizard._later_radio.click()
+            assert wizard.selected_mode() == MODE_LATER
+            assert wizard._stack.currentIndex() == sw._PANEL_LATER
         finally:
             wizard.close()
 
-    def test_later_selection_routes_to_finish(self, qapp, mock_i18n):
+    def test_external_form_reuses_provider_widget(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
-            wizard._later_radio.setChecked(True)
-            wizard._on_next()
-            wizard._on_next()
-            assert wizard._stack.currentIndex() == 4
+            providers = [
+                wizard.provider_widget.provider_combo.itemData(i)
+                for i in range(wizard.provider_widget.provider_combo.count())
+            ]
+            assert providers == ["ollama", "openai_compatible"]
         finally:
             wizard.close()
 
-    def test_back_from_mode_returns_to_welcome(self, qapp, mock_i18n):
+    def test_one_step_body_present(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
-            wizard._on_next()
-            wizard._on_back()
-            assert wizard._stack.currentIndex() == 0
+            assert wizard._next_btn.text() == "Download and start"
         finally:
             wizard.close()
 
 
 class TestDialogStyle:
-    """El asistente usa los mismos estilos que el resto de dialogos."""
-
     def test_missing_ui_config_uses_light_theme(self, qapp, mock_i18n, mocker):
         config = _config()
         config.pop("ui")
         spy = mocker.patch.object(sw, "get_style_set", wraps=sw.get_style_set)
-
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
             assert spy.call_args[0][0] == "light"
@@ -173,7 +160,6 @@ class TestDialogStyle:
         config = _config()
         config["ui"]["theme"] = "dark"
         spy = mocker.patch.object(sw, "get_style_set", wraps=sw.get_style_set)
-
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
             assert spy.call_args[0][0] == "dark"
@@ -182,13 +168,11 @@ class TestDialogStyle:
 
 
 class TestButtonStyles:
-    """``Design.md`` §2.1: el boton primario no lleva objectName."""
-
     def test_primary_actions_have_no_object_name(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
             assert wizard._next_btn.objectName() == ""
-            assert wizard._download_btn.objectName() == ""
+            assert wizard._download_btn is wizard._next_btn
         finally:
             wizard.close()
 
@@ -196,14 +180,11 @@ class TestButtonStyles:
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
             assert wizard._cancel_btn.objectName() == "secondary"
-            assert wizard._back_btn.objectName() == "secondary"
         finally:
             wizard.close()
 
 
 class TestCentering:
-    """``Design.md`` §5.3: el asistente se centra sobre su padre."""
-
     def test_centers_over_parent(self, qapp, mock_i18n):
         parent = QWidget()
         parent.setGeometry(240, 180, 900, 700)
@@ -221,8 +202,6 @@ class TestCentering:
 
 
 class TestCancel:
-    """Cancelar siempre cierra, tambien con una descarga en curso."""
-
     def test_cancel_without_download_closes(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
@@ -234,24 +213,21 @@ class TestCancel:
         finally:
             wizard.close()
 
-    def test_cancel_during_download_closes_and_cancels(
-        self, qapp, mock_i18n, mocker
-    ):
+    def test_cancel_during_download_closes_and_cancels(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
-        worker = mocker.MagicMock()
+        from unittest.mock import MagicMock
+
+        worker = MagicMock()
         worker.isRunning.return_value = True
         wizard._download_worker = worker
         try:
             wizard.show()
             wizard._on_cancel()
             qapp.processEvents()
-
             worker.request_cancel.assert_called()
-            # Botones bloqueados y feedback visible mientras se cancela.
             assert wizard._cancel_btn.isEnabled() is False
             assert wizard._download_btn.isEnabled() is False
             assert wizard._status_label.text() == "Cancelling..."
-            # El dialogo se cierra: el worker queda desparentado y vivo.
             assert wizard.result() == QDialog.Rejected
             assert wizard.isVisible() is False
             assert wizard._alive is False
@@ -260,9 +236,7 @@ class TestCancel:
             sw._ORPHAN_WORKERS.discard(worker)
             wizard.close()
 
-    def test_cancel_during_download_calls_reject_once(
-        self, qapp, mock_i18n, mocker
-    ):
+    def test_cancel_during_download_calls_reject_once(self, qapp, mock_i18n, mocker):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         worker = mocker.MagicMock()
         worker.isRunning.return_value = True
@@ -294,38 +268,34 @@ class TestCancel:
 
 
 class TestApply:
-    def test_finish_local_applies_provider(self, qapp, mock_i18n, no_size_probe, mocker):
+    def test_finish_local_applies_provider_without_restart(
+        self, qapp, mock_i18n, model_path, mocker
+    ):
         mocker.patch.object(sw, "save_config")
         config = _config()
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
-            wizard._local_radio.setChecked(True)
-            wizard._on_next()
-            wizard._on_next()
-            wizard._on_next()
-            assert wizard._stack.currentIndex() == 4
             wizard._on_next()
             assert config["llm"]["provider"] == "llama_cpp"
             assert config["setup"]["completed"] is True
-            assert wizard.requires_restart() is True
+            assert wizard.requires_restart() is False
             assert wizard.result() == QDialog.Accepted
         finally:
             wizard.close()
 
-    def test_finish_external_applies_provider_and_key(self, qapp, mock_i18n, mocker):
+    def test_finish_external_applies_provider_and_key(
+        self, qapp, mock_i18n, mocker
+    ):
         creds = mocker.patch.object(sw, "CredentialManager")
         mocker.patch.object(sw, "save_config")
         config = _config()
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
-            wizard._external_radio.setChecked(True)
-            wizard._on_next()
-            wizard._on_next()
+            wizard._external_radio.click()
+            wizard.provider_widget.set_provider("openai_compatible")
             wizard._endpoint_edit.setText("https://api.openai.com/v1")
             wizard._model_edit.setText("gpt-4o-mini")
             wizard._api_key_edit.setText("sk-test")
-            wizard._on_next()
-            assert wizard._stack.currentIndex() == 4
             wizard._on_next()
             assert config["llm"]["provider"] == "openai_compatible"
             assert config["llm"]["endpoint"] == "https://api.openai.com/v1"
@@ -334,6 +304,24 @@ class TestApply:
             creds.return_value.set_secret.assert_called_once_with(
                 "llm_api_key", "sk-test"
             )
+            assert wizard.result() == QDialog.Accepted
+            assert wizard.requires_restart() is False
+        finally:
+            wizard.close()
+
+    def test_finish_external_ollama_is_supported(self, qapp, mock_i18n, mocker):
+        mocker.patch.object(sw, "save_config")
+        config = _config()
+        wizard = SetupWizard(config, i18n=mock_i18n)
+        try:
+            wizard._external_radio.click()
+            wizard.provider_widget.set_provider("ollama")
+            wizard._endpoint_edit.setText("http://localhost:11434")
+            wizard._model_edit.setText("llama3.2:3b")
+            wizard._on_next()
+            assert config["llm"]["provider"] == "ollama"
+            assert config["llm"]["model"] == "llama3.2:3b"
+            assert wizard.result() == QDialog.Accepted
         finally:
             wizard.close()
 
@@ -341,13 +329,12 @@ class TestApply:
         mocker.patch.object(sw, "save_config")
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
-            wizard._external_radio.setChecked(True)
-            wizard._on_next()
-            wizard._on_next()
+            wizard._external_radio.click()
+            wizard.provider_widget.set_provider("openai_compatible")
             wizard._endpoint_edit.setText("not-a-url")
             wizard._model_edit.setText("gpt-4o-mini")
             wizard._on_next()
-            assert wizard._stack.currentIndex() == 3
+            assert wizard.result() != QDialog.Accepted
             assert wizard._external_error != ""
         finally:
             wizard.close()
@@ -357,9 +344,7 @@ class TestApply:
         config = _config()
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
-            wizard._later_radio.setChecked(True)
-            wizard._on_next()
-            wizard._on_next()
+            wizard._later_radio.click()
             wizard._on_next()
             assert config["llm"]["provider"] == "ollama"
             assert config["setup"]["completed"] is True
@@ -367,9 +352,41 @@ class TestApply:
         finally:
             wizard.close()
 
+    def test_hot_swap_is_used_when_runtime_is_provided(
+        self, qapp, mock_i18n, model_path, mocker
+    ):
+        mocker.patch.object(sw, "save_config")
+        runtime = mocker.MagicMock()
+        config = _config()
+        wizard = SetupWizard(config, i18n=mock_i18n, provider_runtime=runtime)
+        try:
+            wizard._on_next()
+            runtime.swap.assert_called_once()
+            assert runtime.swap.call_args.args[0]["llm"]["provider"] == "llama_cpp"
+            assert wizard.result() == QDialog.Accepted
+        finally:
+            wizard.close()
+
+    def test_hot_swap_failure_keeps_wizard_open_and_restores_config(
+        self, qapp, mock_i18n, model_path, mocker
+    ):
+        save = mocker.patch.object(sw, "save_config")
+        runtime = mocker.MagicMock()
+        runtime.swap.side_effect = RuntimeError("boom")
+        config = _config()
+        wizard = SetupWizard(config, i18n=mock_i18n, provider_runtime=runtime)
+        try:
+            wizard._on_next()
+            assert wizard.result() != QDialog.Accepted
+            assert config["llm"]["provider"] == "ollama"
+            assert save.called
+            assert "Could not start" in wizard._status_label.text()
+        finally:
+            wizard.close()
+
 
 class TestLocalEngineAvailability:
-    def test_absent_disables_local_and_defaults_to_later(
+    def test_absent_disables_local_and_defaults_to_external_ollama(
         self, qapp, mock_i18n, local_engine
     ):
         local_engine(False)
@@ -377,31 +394,25 @@ class TestLocalEngineAvailability:
         try:
             assert wizard._local_radio.isEnabled() is False
             assert wizard._local_radio.isChecked() is False
-            assert wizard._later_radio.isChecked() is True
-            assert wizard.selected_mode() == MODE_LATER
+            assert wizard._external_radio.isChecked() is True
+            assert wizard.selected_mode() == MODE_EXTERNAL
+            assert wizard.provider_widget.current_provider() == "ollama"
             assert wizard._local_note is not None
-            assert wizard._local_note.text() == (
-                "Not available: this build does not include the local AI "
-                "engine (llama.cpp)."
-            )
+            assert "does not include" in wizard._local_note.text()
             assert wizard._local_note.isHidden() is False
             assert wizard._local_note.wordWrap() is True
-            mock_i18n.t.assert_any_call("setup.mode_local_unavailable")
         finally:
             wizard.close()
 
     def test_absent_apply_never_sets_llama_cpp(
-        self, qapp, mock_i18n, local_engine, no_size_probe, mocker
+        self, qapp, mock_i18n, local_engine, model_path, mocker
     ):
         mocker.patch.object(sw, "save_config")
         local_engine(False)
         config = _config()
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
-            # Forzar el modo local a mano: el radio esta deshabilitado para el
-            # usuario, pero ``apply_to_config`` debe defenderse igualmente.
             wizard._local_radio.setChecked(True)
-            assert wizard.selected_mode() == MODE_LOCAL
             wizard.apply_to_config()
             assert config["llm"]["provider"] != "llama_cpp"
             assert config["llm"]["provider"] == "ollama"
@@ -423,29 +434,75 @@ class TestLocalEngineAvailability:
 
 
 class TestDownload:
-    def test_start_download_marks_ready_when_present(
-        self, qapp, mock_i18n, no_size_probe, mocker, tmp_path
+    def test_existing_model_marks_ready_without_starting_worker(
+        self, qapp, mock_i18n, model_path
     ):
-        dest = tmp_path / "model.gguf"
-        dest.write_bytes(b"gguf")
-        mocker.patch(
-            "src.llm.download.model_path_from_config", return_value=dest
-        )
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
             wizard._start_download()
             assert wizard._local_ready is True
             assert wizard._download_worker is None
-            assert wizard._download_btn.isEnabled() is False
+            assert wizard._download_btn.isEnabled() is True
+            assert wizard._next_btn.text() == "Use local AI"
+        finally:
+            wizard.close()
+
+    def test_one_click_download_finishes_without_restart(
+        self, qapp, mock_i18n, tmp_path, mocker
+    ):
+        dest = tmp_path / "missing.gguf"
+        mocker.patch(
+            "src.llm.download.model_path_from_config", return_value=dest
+        )
+        mocker.patch.object(sw, "save_config")
+        mocker.patch.object(sw._DownloadWorker, "start")
+        config = _config()
+        wizard = SetupWizard(config, i18n=mock_i18n)
+        try:
+            wizard._on_next()
+            worker = wizard._download_worker
+            assert worker is not None
+            assert wizard._next_btn.isEnabled() is False
+            assert wizard._progress.isHidden() is False
+            worker.done.emit(str(dest))
+            assert config["llm"]["provider"] == "llama_cpp"
+            assert config["setup"]["completed"] is True
+            assert wizard.result() == QDialog.Accepted
+        finally:
+            wizard.close()
+
+    def test_invalid_existing_file_is_rejected(self, qapp, mock_i18n, tmp_path, monkeypatch):
+        dest = tmp_path / "bad.gguf"
+        dest.write_bytes(b"not-a-model")
+        monkeypatch.setattr(
+            "src.llm.download.model_path_from_config", lambda config: dest
+        )
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            wizard._start_download()
+            assert wizard._local_ready is False
+            assert wizard._status_label.text() != ""
+        finally:
+            wizard.close()
+
+    def test_download_error_reenables_action(self, qapp, mock_i18n, tmp_path, mocker):
+        dest = tmp_path / "missing.gguf"
+        mocker.patch(
+            "src.llm.download.model_path_from_config", return_value=dest
+        )
+        mocker.patch.object(sw._DownloadWorker, "start")
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            wizard._start_download()
+            wizard._on_download_error("network down")
+            assert wizard._next_btn.isEnabled() is True
+            assert "Download failed" in wizard._status_label.text()
         finally:
             wizard.close()
 
     def test_worker_emits_done(self, qapp, mocker):
         dest = Path("C:/x/model.gguf")
-        mocker.patch(
-            "src.llm.download.download_model",
-            return_value=dest,
-        )
+        mocker.patch("src.llm.download.download_model", return_value=dest)
         results = []
         worker = _DownloadWorker({})
         worker.done.connect(lambda d: results.append(d))

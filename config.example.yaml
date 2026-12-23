@@ -9,7 +9,10 @@ llm:
     n_ctx: 4096
   max_requests_per_minute: 60
   model: llama3.2:1b
-  provider: ollama
+  ollama:
+    num_ctx: null
+  provider: llama_cpp
+  temperature: 0.8
   timeout: 60
 logs:
   level: INFO

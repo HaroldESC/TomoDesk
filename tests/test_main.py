@@ -141,6 +141,78 @@ class TestInitWorker:
         assert events == ["error"]
 
 
+class TestCliFlags:
+    def test_parser_accepts_debug_and_verbose(self):
+        import main
+
+        parser = main.build_argument_parser()
+        args = parser.parse_args(["--cli", "--debug", "--verbose"])
+        assert args.cli is True
+        assert args.debug is True
+        assert args.verbose is True
+        assert parser.parse_args([]).debug is False
+
+    def _run_main(self, monkeypatch, argv, config):
+        import logging
+
+        import main
+        from src.config import config as config_mod
+        from src.config import logging_config, runtime_flags
+
+        calls = []
+        monkeypatch.setattr(config_mod, "load_config", lambda: config)
+        monkeypatch.setattr(logging_config, "setup_logging", lambda: None)
+        monkeypatch.setattr(
+            logging_config, "apply_log_level", lambda level: calls.append(level)
+        )
+        monkeypatch.setattr(main.paths, "is_frozen", lambda: False)
+        monkeypatch.setattr(main, "run_cli", lambda cfg: calls.append(("cli", cfg)))
+        monkeypatch.setattr(main, "run_gui", lambda cfg: calls.append(("gui", cfg)))
+        runtime_flags.reset_runtime_flags()
+        logging_config.set_console_level_override(None)
+        try:
+            main.main(argv)
+            return (
+                calls,
+                runtime_flags.debug_prompts_enabled(config),
+                logging_config._console_level_override,
+                logging.DEBUG,
+            )
+        finally:
+            runtime_flags.reset_runtime_flags()
+            logging_config.set_console_level_override(None)
+
+    def test_debug_flag_enables_prompt_dump_without_persisting(
+        self, monkeypatch
+    ):
+        config = {"logs": {"level": "INFO", "debug_prompts": False}}
+        calls, prompts, override, debug_level = self._run_main(
+            monkeypatch, ["--cli", "--debug"], config
+        )
+        assert prompts is True
+        assert override == debug_level
+        assert calls[0] == "INFO"
+        assert calls[1][0] == "cli"
+        assert config["logs"]["debug_prompts"] is False
+
+    def test_verbose_flag_only_raises_console_level(self, monkeypatch):
+        config = {"logs": {"level": "INFO", "debug_prompts": False}}
+        _calls, prompts, override, debug_level = self._run_main(
+            monkeypatch, ["--cli", "--verbose"], config
+        )
+        assert prompts is False
+        assert override == debug_level
+
+    def test_defaults_respect_config_and_clear_overrides(self, monkeypatch):
+        config = {"logs": {"level": "WARNING", "debug_prompts": True}}
+        calls, prompts, override, _debug = self._run_main(
+            monkeypatch, ["--cli"], config
+        )
+        assert prompts is True
+        assert override is None
+        assert calls[0] == "WARNING"
+
+
 class TestProviderLabel:
     """Every configured provider needs a human-readable error label."""
 
@@ -762,6 +834,69 @@ class TestMainWindowStatusIcons:
         try:
             window.set_status_icons_enabled(True)  # must not raise
             assert window.mood_label.text() == ""
+        finally:
+            window.close()
+
+
+class TestMainWindowProviderStatus:
+    def test_status_bar_shows_effective_provider_and_safe_tooltip(
+        self, qapp, mock_config, mock_memory_manager
+    ):
+        from types import SimpleNamespace
+
+        from src.gui.windows.main_window import MainWindow
+        from src.llm.provider_specs import ProviderInfo
+
+        runtime = MagicMock()
+        runtime.describe.return_value = ProviderInfo(
+            kind="openai_compatible",
+            model="gpt-x",
+            endpoint="https://api.example.com/v1",
+            temperature=0.8,
+            context_length=None,
+            available=True,
+        )
+        window = MainWindow(
+            config=mock_config,
+            memory_manager=mock_memory_manager,
+            i18n=_real_i18n("en"),
+            provider_runtime=runtime,
+        )
+        try:
+            assert "OpenAI-compatible" in window._provider_label.text()
+            assert "gpt-x" in window._provider_label.text()
+            tooltip = window._provider_label.toolTip()
+            assert "https://api.example.com/v1" in tooltip
+            assert "Temperature: 0.8" in tooltip
+            assert "Managed by provider" in tooltip
+            assert "Available" in tooltip
+        finally:
+            window.close()
+
+    def test_provider_change_updates_status_and_checks_availability(
+        self, qapp, mock_config, mock_memory_manager
+    ):
+        from src.gui.windows.main_window import MainWindow
+        from src.llm.provider_specs import ProviderInfo
+
+        runtime = MagicMock()
+        runtime.describe.return_value = ProviderInfo(
+            kind="llama_cpp", model="new-model.gguf", context_length=4096
+        )
+        window = MainWindow(
+            config=mock_config,
+            memory_manager=mock_memory_manager,
+            i18n=_real_i18n("en"),
+            provider_runtime=runtime,
+        )
+        try:
+            window._on_provider_changed()
+            assert "llama.cpp" in window._provider_label.text()
+            assert "new-model.gguf" in window._provider_label.text()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not runtime.is_available.called:
+                time.sleep(0.01)
+            runtime.is_available.assert_called_once()
         finally:
             window.close()
 

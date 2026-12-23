@@ -761,7 +761,7 @@ class TestModelDownload:
         assert label.setWordWrap.called
         assert label.setWordWrap.call_args[0][0] is True
         assert instance.setText.called
-        assert dialog.llm_provider.currentText() == "llama_cpp"
+        assert dialog.provider_widget.current_provider() == "llama_cpp"
         assert instance.setInformativeText.called
 
     def test_soft_wrap_path_inserts_break_opportunities(self):
@@ -806,9 +806,9 @@ class TestLocalEngineAvailability:
              patch("src.gui.windows.settings_dialog.QMessageBox") as mb:
             dialog._on_download_model()
         download_mock.assert_not_called()
-        mb.information.assert_called_once()
+        mb.warning.assert_called_once()
         assert getattr(dialog, "_download_worker", None) is None
-        assert dialog.llm_provider.currentText() != "llama_cpp"
+        assert dialog.provider_widget.current_provider() != "llama_cpp"
 
 
 class _FakePackManager:
@@ -1306,7 +1306,7 @@ class TestSaveOrdering:
         import copy
 
         dialog = _make_dialog(qtbot, mock_config, mock_i18n)
-        dialog.llm_provider.setCurrentText("openai_compatible")
+        dialog.provider_widget.set_provider("openai_compatible")
         dialog.llm_endpoint.setText("esto-no-es-un-endpoint")
         dialog.ui_lang.setCurrentIndex(dialog.ui_lang.findData("es"))
         dialog.ui_theme.setCurrentIndex(dialog.ui_theme.findData("dark"))
@@ -1374,7 +1374,7 @@ class TestSaveOrdering:
         self, qtbot, mock_config, mock_i18n
     ):
         dialog = _make_dialog(qtbot, mock_config, mock_i18n)
-        dialog.llm_provider.setCurrentText("openai_compatible")
+        dialog.provider_widget.set_provider("openai_compatible")
         dialog.llm_endpoint.setText("no-es-una-url")
 
         with patch("src.gui.windows.settings_dialog.QMessageBox") as mb:
@@ -1382,6 +1382,7 @@ class TestSaveOrdering:
         mb.warning.assert_called_once()
 
         dialog.llm_endpoint.setText("http://localhost:1234/v1")
+        dialog.llm_model.setText("gpt-4o-mini")
         assert dialog._validate_mind() is True
 
     def test_appearance_is_pushed_to_the_live_overlay(self, qtbot, mock_config,

@@ -29,11 +29,15 @@ _NESTED_DEFAULTS: dict[str, dict] = {
         "max_short_term_messages": 20,
     },
     "llm": {
-        "provider": "ollama",
+        "provider": "llama_cpp",
         "model": "llama3.2:1b",
         "endpoint": "http://localhost:11434",
         "timeout": 60,
+        "temperature": 0.8,
         "max_requests_per_minute": 60,
+        "ollama": {
+            "num_ctx": None,
+        },
         "llama_cpp": {
             "model_path": "data/models/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
             "n_ctx": 4096,
@@ -75,7 +79,11 @@ def _apply_nested_defaults(config: dict) -> None:
             target = {}
             config[section] = target
         for key, value in defaults.items():
-            target.setdefault(key, value)
+            if isinstance(value, dict) and isinstance(target.get(key), dict):
+                for nested_key, nested_value in value.items():
+                    target[key].setdefault(nested_key, nested_value)
+            else:
+                target.setdefault(key, value)
 
 
 _LEGACY_MODEL_REPO = "ggml-org/llama-3.2-1B-Instruct-GGUF"
@@ -101,6 +109,26 @@ def _migrate_llama_cpp_default(config: dict) -> bool:
     llama_cpp["model_path"] = defaults["model_path"]
     logger.info("Migrado model_repo legacy (%s) al espejo %s",
                 _LEGACY_MODEL_REPO, defaults["model_repo"])
+    return True
+
+
+def _fallback_unavailable_local(config: dict) -> bool:
+    """En una instalacion nueva, usa Ollama si el build no trae llama.cpp."""
+    llm = config.get("llm")
+    if not isinstance(llm, dict) or llm.get("provider") != "llama_cpp":
+        return False
+    try:
+        from src.llm.llama_cpp import is_llama_cpp_available
+
+        if is_llama_cpp_available():
+            return False
+    except Exception:
+        return False
+    llm["provider"] = "ollama"
+    logger.info(
+        "llama-cpp-python no disponible en esta instalacion; "
+        "proveedor inicial cambiado a ollama"
+    )
     return True
 
 
@@ -197,7 +225,8 @@ def load_config(config_path: Path | None = None) -> dict:
         config["setup"]["completed"] = True
         migrated_setup = True
 
-    if _migrate_llama_cpp_default(config) or migrated_setup:
+    fallback_local = _fallback_unavailable_local(config) if bootstrapped else False
+    if _migrate_llama_cpp_default(config) or migrated_setup or fallback_local:
         save_config(config, _CONFIG_PATH)
 
     creds = CredentialManager()

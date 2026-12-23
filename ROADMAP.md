@@ -17,6 +17,19 @@ target tier, not a hard commitment:
 
 ## Released
 
+### v1.10.0
+
+- Embedded llama.cpp is the default on fresh installs; the one-screen first-run
+  wizard downloads the curated GGUF in one click without restarting.
+- Dynamic provider settings with endpoint/model validation, model discovery,
+  effective-model display and per-provider drafts.
+- Active provider shown safely in UI/CLI/debug; provider changes apply live
+  through `ProviderRuntime` with rollback on failure.
+- Prompt dumps include provider, temperature, context length and prompt size;
+  real `--debug` and `--verbose` session flags added.
+- Explicit `llm.temperature` default (`0.8`, with `null` for provider default),
+  real timeout plumbing and optional Ollama `num_ctx`.
+
 ### v1.9.1
 
 - Episodic suggestions delivered in chat are logged as `source='suggestion'` so
@@ -204,26 +217,9 @@ target tier, not a hard commitment:
 
 ### AI providers and first-run experience
 
-- Make the embedded llama.cpp provider the default on first run: ship a small
-  curated GGUF so the model download becomes optional, and switch
-  `config.example.yaml` away from `ollama`. The runtime already ships in the
-  default build since v1.7.1, and the curated GGUF is downloaded on demand
-  (license). — **Next**
-- Streamline first-run so a new user gets a working local model with one click,
-  with a clear side path to an external API. The wizard still needs four steps,
-  a ~770 MB download and an app restart. — **Next**
-- Provider UX: dynamic Settings per provider, endpoint/model validation,
-  model discovery, effective-model display and per-API tips (rate limits, 429
-  behavior, role-play tuning). The provider page is static today and endpoint
-  validation only covers `openai_compatible`. — **Next**
-- Surface the active provider (model/endpoint, never secrets) in the UI and in
-  debug output, and reduce the need to restart when switching. The choice is
-  already persisted reliably and secrets stay in the keyring, but the provider
-  is built once at startup. — **Next**
-- Extend the existing prompt dump (`logs.debug_prompts`, `/debug`, Settings
-  toggle) with the provider, temperature and context length, and add real CLI
-  flags (`--debug`, `--verbose`). `logs.level` is already applied to the console
-  handler at runtime. — **Next**
+- Per-API tips and guidance in the provider page (rate limits, 429 behavior,
+  role-play tuning) beyond the current validation and discovery feedback. —
+  **Next**
 - Keep Ollama as a recommended external local runtime ("bring your own") and
   review free/low-cost APIs (OpenRouter, Groq, Google AI Studio). — **Later**
 - Review dual-model (small always-on + large on-demand) and hybrid/multimodal

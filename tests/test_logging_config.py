@@ -297,3 +297,18 @@ class TestApplyLogLevel:
     def test_safe_without_console_handler(self, isolated_logging):
         apply_log_level("DEBUG")  # must not raise
         apply_log_level("not-a-level")  # must not raise
+
+    def test_session_override_beats_config_level_until_cleared(
+        self, isolated_logging, tmp_path
+    ):
+        setup_logging(tmp_path)
+        console = self._console_handler(isolated_logging.added_handlers)
+        try:
+            logging_config.set_console_level_override("DEBUG")
+            apply_log_level("ERROR")
+            assert console.level == logging.DEBUG
+            logging_config.set_console_level_override(None)
+            apply_log_level("ERROR")
+            assert console.level == logging.ERROR
+        finally:
+            logging_config.set_console_level_override(None)

@@ -170,6 +170,34 @@ def test_download_model_forwards_should_cancel(tmp_path, mocker):
         download.download_model(config, should_cancel=lambda: True)
 
 
+def test_download_model_rejects_non_gguf_download(tmp_path, mocker):
+    dest = tmp_path / "m.gguf"
+    resp = _FakeResp([b"not-a-gguf"], 10)
+    mocker.patch.object(download.urllib.request, "urlopen", return_value=resp)
+    config = {"llm": {"llama_cpp": {"model_path": str(dest)}}}
+    with pytest.raises(ValueError, match="GGUF"):
+        download.download_model(config)
+    assert not dest.exists()
+
+
+def test_download_model_rejects_existing_corrupt_file(tmp_path, mocker):
+    dest = tmp_path / "m.gguf"
+    dest.write_bytes(b"corrupt")
+    config = {"llm": {"llama_cpp": {"model_path": str(dest)}}}
+    with pytest.raises(ValueError, match="GGUF"):
+        download.download_model(config)
+
+
+def test_is_valid_gguf(tmp_path):
+    good = tmp_path / "good.gguf"
+    good.write_bytes(b"GGUF....")
+    bad = tmp_path / "bad.gguf"
+    bad.write_bytes(b"NOPE")
+    assert download.is_valid_gguf(good) is True
+    assert download.is_valid_gguf(bad) is False
+    assert download.is_valid_gguf(tmp_path / "missing.gguf") is False
+
+
 def test_remote_content_length_reads_header(mocker):
     resp = _FakeResp([], 1234)
     mocker.patch.object(download.urllib.request, "urlopen", return_value=resp)

@@ -69,11 +69,13 @@ class LlamaCppProvider(LLMProvider):
         model_path: str | Path,
         n_ctx: int = 4096,
         max_requests_per_minute: int = 60,
+        temperature: float | None = 0.8,
         **model_kwargs,
     ):
         super().__init__(max_requests_per_minute)
         self.model_path = Path(model_path)
         self.n_ctx = n_ctx
+        self.temperature = temperature
         self._model_kwargs = dict(model_kwargs)  # p.ej. n_threads, verbose
         self._llm = None
         self._import_error: Exception | None = None
@@ -99,16 +101,32 @@ class LlamaCppProvider(LLMProvider):
         if not self.model_path.exists():
             logger.error("Modelo GGUF no encontrado: %s", self.model_path)
             return
+        kwargs = dict(self._model_kwargs)
+        verbose = bool(kwargs.pop("verbose", False))
         self._llm = Llama(
             model_path=str(self.model_path),
             n_ctx=int(self.n_ctx),
-            verbose=False,
-            **self._model_kwargs,
+            verbose=verbose,
+            **kwargs,
         )
 
     def is_available(self) -> bool:
         self._load()
         return self._llm is not None
+
+    def _generation_kwargs(self) -> dict:
+        if self.temperature is None:
+            return {}
+        return {"temperature": self.temperature}
+
+    def close(self) -> None:
+        llm = self._llm
+        self._llm = None
+        if llm is not None and hasattr(llm, "close"):
+            try:
+                llm.close()
+            except Exception:
+                logger.warning("No se pudo cerrar el modelo llama.cpp", exc_info=True)
 
     def generate(self, messages: List[Dict[str, str]]) -> str:
         self._throttle()
@@ -117,7 +135,9 @@ class LlamaCppProvider(LLMProvider):
             raise LLMError(self._unavailable_message())
         try:
             response = self._llm.create_chat_completion(
-                messages=messages, stream=False
+                messages=messages,
+                stream=False,
+                **self._generation_kwargs(),
             )
             return response["choices"][0]["message"]["content"] or ""
         except LLMError:
@@ -135,7 +155,9 @@ class LlamaCppProvider(LLMProvider):
             raise LLMError(self._unavailable_message())
         try:
             stream = self._llm.create_chat_completion(
-                messages=messages, stream=True
+                messages=messages,
+                stream=True,
+                **self._generation_kwargs(),
             )
             for chunk in stream:
                 delta = chunk["choices"][0]["delta"]

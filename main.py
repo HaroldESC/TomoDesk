@@ -89,10 +89,10 @@ def _initialize(config):
     from src.core.state import StateManager
     from src.llm.proactive_policy import ProactivePolicy
     from src.personality.comment_loader import CommentLoader
-    from src.llm.llm import create_provider
     from src.core.context import ContextBuilder
     from src.llm.proactive_engine import ProactiveEngine
     from src.llm.prompts import PromptBuilder
+    from src.llm.provider_runtime import ProviderRuntime
     from src.memory.episodic_summarizer import EpisodicSummarizer
     from src.core.conversation import ConversationEngine
 
@@ -129,11 +129,12 @@ def _initialize(config):
     with ThreadPoolExecutor(max_workers=3) as pool:
         fut_events = pool.submit(_init_event_monitor, memory_manager, config, state_manager)
         fut_reminder = pool.submit(_init_reminder_checker, memory_manager, config)
-        fut_provider = pool.submit(create_provider, config, _api_key)
+        fut_provider = pool.submit(ProviderRuntime, config, _api_key)
 
     event_monitor = fut_events.result()
     reminder_checker = fut_reminder.result()
-    provider = fut_provider.result()
+    provider_runtime = fut_provider.result()
+    provider = provider_runtime
 
     context_builder = ContextBuilder(config, memory_manager, event_monitor=event_monitor)
 
@@ -143,7 +144,10 @@ def _initialize(config):
     )
     event_monitor.set_trigger_callback(proactive_engine.handle_trigger)
 
-    prompt_builder = PromptBuilder(config, context_builder, memory_manager, i18n=i18n)
+    prompt_builder = PromptBuilder(
+        config, context_builder, memory_manager, i18n=i18n,
+        provider_runtime=provider_runtime,
+    )
 
     episodic_summarizer = EpisodicSummarizer(memory_manager, provider, config)
     engine = ConversationEngine(
@@ -160,6 +164,7 @@ def _initialize(config):
         "context_builder": context_builder,
         "proactive_engine": proactive_engine,
         "engine": engine,
+        "provider_runtime": provider_runtime,
         "i18n": i18n,
     }
     _validate_run_deps(deps)
@@ -187,7 +192,8 @@ def _start_background_monitors(deps: dict) -> None:
 
 _REQUIRED_RUN_KEYS: set = {
     "config", "memory_manager", "state_manager", "event_monitor",
-    "reminder_checker", "context_builder", "proactive_engine", "engine", "i18n",
+    "reminder_checker", "context_builder", "proactive_engine", "engine",
+    "provider_runtime", "i18n",
 }
 
 
@@ -406,18 +412,15 @@ def run_gui(config):
         splash.close()
         engine = deps["engine"]
         i18n = deps["i18n"]
+        provider_runtime = deps.get("provider_runtime")
 
         from src.config.config import is_setup_completed
         if not is_setup_completed(config):
-            from PySide6.QtWidgets import QDialog
-            from PySide6.QtCore import QCoreApplication
             from src.gui.windows.setup_wizard import SetupWizard
-            wizard = SetupWizard(config, i18n=i18n)
-            accepted = wizard.exec() == QDialog.Accepted
-            if accepted and wizard.requires_restart():
-                _restart_pending = True
-                QCoreApplication.quit()
-                return
+            wizard = SetupWizard(
+                config, i18n=i18n, provider_runtime=provider_runtime
+            )
+            wizard.exec()
 
         overlay_ref = {"overlay": None}
 
@@ -480,10 +483,23 @@ def run_gui(config):
         def _check_llm_availability():
             nonlocal llm_available
             llm_available = engine.check_availability()
+            if hasattr(window, "_provider_status_signal"):
+                try:
+                    window._provider_status_signal.emit()
+                except Exception:
+                    pass
             if not llm_available:
                 logger.warning("LLM not available. Starting in degraded mode.")
+                model_name = config["llm"].get("model", "")
+                if provider_runtime is not None:
+                    try:
+                        model_name = (
+                            provider_runtime.describe().model or model_name
+                        )
+                    except Exception:
+                        pass
                 window._system_message_signal.emit(
-                    i18n.t("status.llm_unavailable", model=config["llm"]["model"])
+                    i18n.t("status.llm_unavailable", model=model_name)
                 )
                 deps["state_manager"].save_to_preferences(deps["memory_manager"])
                 deps["proactive_engine"].stop_random_timer()
@@ -607,6 +623,14 @@ def run_cli(config):
         print("[ERROR] Make sure the LLM provider is running and the model is available.\n")
         sys.exit(1)
 
+    provider_info = None
+    runtime = deps.get("provider_runtime")
+    if runtime is not None:
+        try:
+            provider_info = runtime.describe()
+        except Exception:
+            provider_info = None
+
     def on_proactive_comment(comment: str, trigger_type: str):
         print(f"\n[TOMO] {comment}\n> ", end="", flush=True)
 
@@ -618,10 +642,17 @@ def run_cli(config):
     _start_background_monitors(deps)
     proactive_engine.handle_trigger("session_start")
 
-    logger.info("Ollama connected. Starting chat...")
+    logger.info("LLM provider ready. Starting chat...")
+    model_label = provider_info.model if provider_info else config["llm"]["model"]
     print(f"\n{'='*50}")
     print(f"  {i18n.t('status.ready_message', name=config['personality']['name'])}")
-    print(f"  Model: {config['llm']['model']}")
+    if provider_info is not None:
+        print("  " + i18n.t(
+            "status.provider_indicator",
+            provider=provider_info.label,
+            model=provider_info.model,
+        ))
+    print(f"  Model: {model_label}")
     print(i18n.t('commands.help_text'))
     print(f"{'='*50}\n")
 
@@ -759,16 +790,45 @@ def _release_single_instance_lock(lock_path) -> None:
         pass
 
 
-def main():
+def build_argument_parser() -> argparse.ArgumentParser:
+    """Parser de argumentos de la CLI."""
     parser = argparse.ArgumentParser(description="TomoDesk - Desktop Companion")
     parser.add_argument("--gui", action="store_true", help="Launch GUI mode")
     parser.add_argument("--cli", action="store_true", help="Launch console/CLI mode (default in source)")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Enable DEBUG logs on the console for this run only",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable verbose logs and prompt dumps for this run only",
+    )
+    return parser
 
-    from src.config.logging_config import apply_log_level, setup_logging
+
+def main(argv=None):
+    parser = build_argument_parser()
+    args = parser.parse_args(argv)
+
+    from src.config.logging_config import (
+        apply_log_level,
+        set_console_level_override,
+        setup_logging,
+    )
+    from src.config.runtime_flags import set_debug_prompts_override
     from src.config.config import load_config
+
     setup_logging()
     config = load_config()
+
+    # Los flags afectan solo a esta sesion: no se escriben en config.yaml.
+    if args.debug or args.verbose:
+        set_console_level_override("DEBUG")
+    else:
+        set_console_level_override(None)
+    set_debug_prompts_override(True if args.debug else None)
     apply_log_level(config.get("logs", {}).get("level", "INFO"))
 
     packaged = paths.is_frozen()

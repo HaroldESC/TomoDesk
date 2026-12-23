@@ -92,10 +92,26 @@ class TestLoadConfig:
         assert loaded["database"]["sqlite_path"] == "./data/tomodesk.db"
         assert loaded["memory"]["chroma_persist_path"] == "./chroma_db"
         assert loaded["memory"]["embedding_model"] == "all-MiniLM-L6-v2"
-        assert loaded["llm"]["provider"] == "ollama"
+        assert loaded["llm"]["provider"] == "llama_cpp"
         assert loaded["llm"]["endpoint"] == "http://localhost:11434"
+        assert loaded["llm"]["temperature"] == 0.8
+        assert loaded["llm"]["ollama"]["num_ctx"] is None
         # Config preexistente sin seccion `setup`: se marca como ya configurada.
         assert loaded["setup"]["completed"] is True
+
+    def test_explicit_null_temperature_is_preserved(self, tmp_path):
+        config = {
+            "llm": {"model": "qwen", "temperature": None},
+            "memory": {},
+            "personality": {},
+            "modes": {},
+            "database": {},
+        }
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        loaded = load_config(path)
+        assert "temperature" in loaded["llm"]
+        assert loaded["llm"]["temperature"] is None
 
     def test_load_config_fills_llama_cpp_defaults(self, tmp_path):
         config = {
