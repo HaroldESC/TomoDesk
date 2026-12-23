@@ -51,6 +51,42 @@ class TestShortTerm:
         assert msgs[-1]["content"] == "4"
 
 
+class TestShortTermDisabled:
+    @pytest.fixture
+    def disabled_memory(self, tmp_path):
+        db = DatabaseManager(tmp_path / "disabled.db")
+        db.initialize()
+        config = {
+            "memory": {
+                "max_short_term_messages": 5,
+                "short_term_enabled": False,
+            }
+        }
+        return MemoryManager(db, MockChroma(), config)
+
+    def test_add_message_does_not_store(self, disabled_memory):
+        disabled_memory.add_message("user", "Hello")
+        disabled_memory.add_message("assistant", "Hi")
+        assert disabled_memory.short_term_messages == []
+        assert disabled_memory.get_recent_messages() == []
+        assert disabled_memory.get_recent_messages(10) == []
+
+    def test_clear_short_term_still_works(self, disabled_memory):
+        disabled_memory.add_message("user", "Hello")
+        disabled_memory.clear_short_term()
+        assert disabled_memory.get_recent_messages() == []
+
+    def test_notes_and_reminders_still_work(self, disabled_memory):
+        note_id = disabled_memory.add_note("Title", "Content")
+        assert disabled_memory.get_note(note_id)["title"] == "Title"
+        reminder_id = disabled_memory.add_reminder(
+            "Reminder", "2000-01-01 00:00:00"
+        )
+        assert reminder_id in [
+            r["id"] for r in disabled_memory.get_due_reminders()
+        ]
+
+
 class TestNotes:
     def test_crud(self, memory):
         note_id = memory.add_note("Title", "Content", "tag1,tag2")

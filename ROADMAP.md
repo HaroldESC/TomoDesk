@@ -211,8 +211,8 @@ target tier, not a hard commitment:
   is built once at startup. — **Next**
 - Extend the existing prompt dump (`logs.debug_prompts`, `/debug`, Settings
   toggle) with the provider, temperature and context length, and add real CLI
-  flags (`--debug`, `--verbose`). The log-level combo in Settings is saved but
-  never applied. — **Next**
+  flags (`--debug`, `--verbose`). `logs.level` is already applied to the console
+  handler at runtime. — **Next**
 - Keep Ollama as a recommended external local runtime ("bring your own") and
   review free/low-cost APIs (OpenRouter, Groq, Google AI Studio). — **Later**
 - Review dual-model (small always-on + large on-demand) and hybrid/multimodal
@@ -283,17 +283,14 @@ target tier, not a hard commitment:
 - Pack authoring tooling (validator, template, creator utility) and a public
   catalog. — **Later**
 - Pack schema versioning and compatibility guarantees across app releases. The
-  three formats only compare their `-v1` string for equality, and
-  `min_tomodesk_version` is declared in the bundled manifest but never checked
-  against `src.__version__`. — **Later**
+  three formats only compare their `-v1` string for equality. — **Later**
 
 ### Memory, emotions and relationship
 
 - Tune memory policies from the UI: thresholds, context rules and
   short/mid/long-term toggles. Episodic thresholds and the short-term cap are
-  already exposed in Settings; the CP/MP/LP toggles in `config.example.yaml`
-  are never read, context rules have neither UI nor consumer, and
-  `include_notes` is saved but unused. — **Next**
+  already exposed in Settings, and the CP/MP/LP toggles and `include_notes` are
+  honored at runtime; context rules still have neither UI nor consumer. — **Next**
 - Revise the affection/closeness model and persist relationship state per user
   profile. Only `closeness` is persisted today; happiness, energy, curiosity
   and connection reset on every start. — **Next**
@@ -301,9 +298,6 @@ target tier, not a hard commitment:
 - Improve episodic recall ranking (today a distance cutoff plus top-N) and
   connect episodic memory to the proactive engine for session-level goals;
   `build_proactive_prompt` exists but nothing calls it. — **Next**
-- Fix `has_recent_suggestion()`, which filters on a `suggestion` source that is
-  never written, so the episodic suggestion repeats on every message once the
-  short-term buffer grows. — **Next**
 - Make emotions fully optional, including a no-AI mode for the companion. — **Later**
 
 ### Proactivity, triggers and environmental awareness
@@ -316,9 +310,6 @@ target tier, not a hard commitment:
   threshold is hardcoded to 10 minutes, the rules are not named or traced, and
   the LLM is not involved: canned pack phrases are used. Keep the LLM deciding
   *what* to say, not *when*. — **Next**
-- Wire the GUI delivery callbacks before the background monitors start, so a
-  proactive comment cannot consume rate-limit without being delivered while the
-  window is still being built. — **Next**
 - Improve application detection and per-app comments by feeding the model a
   narrow, well-defined context (visible/taskbar apps, active window, session
   duration). The prompt already receives time of day, active window, idle

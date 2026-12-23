@@ -587,6 +587,27 @@ class TestAdvancedLogs:
         dialog._save_advanced()
         assert mock_config["logs"]["debug_prompts"] is True
 
+    def test_saving_applies_log_level_in_hot(
+        self, qtbot, mock_config, mock_i18n, monkeypatch
+    ):
+        from unittest.mock import MagicMock
+
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        dialog.log_level.setCurrentText("DEBUG")
+        monkeypatch.setattr(
+            "src.gui.windows.settings_dialog.save_config", lambda cfg, path: None
+        )
+        monkeypatch.setattr("src.gui.windows.settings_dialog._creds", MagicMock())
+        apply_mock = MagicMock()
+        monkeypatch.setattr(
+            "src.config.logging_config.apply_log_level", apply_mock
+        )
+
+        dialog._save_settings()
+
+        assert mock_config["logs"]["level"] == "DEBUG"
+        apply_mock.assert_called_once_with("DEBUG")
+
 
 class TestContextPacks:
     @staticmethod

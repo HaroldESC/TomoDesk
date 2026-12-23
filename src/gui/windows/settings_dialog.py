@@ -1797,6 +1797,9 @@ class SettingsDialog(QDialog):
 
         save_config(self.config, get_config_path())
 
+        from src.config.logging_config import apply_log_level
+        apply_log_level(self.config.get("logs", {}).get("level", "INFO"))
+
         # Guardado correcto: ya no hay nada que confirmar al cerrar.
         self._dirty = False
         self._apply_language_change(new_lang, old_lang)

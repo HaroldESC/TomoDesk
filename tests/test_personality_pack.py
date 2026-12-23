@@ -1,10 +1,12 @@
 import json
+import logging
 import zipfile
 
 import pytest
 import yaml
 from pathlib import Path
 
+from src import __version__
 from src.personality.personality_pack import PersonalityPackManager
 
 
@@ -280,3 +282,123 @@ class TestPackNameResolution:
         mgr.scan_packs()
         mgr.set_active_pack("folder_f")
         assert mgr._active_pack == "Fran"
+
+
+class TestMinTomoDeskVersion:
+    def _make_pack(self, root: Path, folder: str, manifest: dict) -> None:
+        pack_path = root / folder
+        pack_path.mkdir()
+        (pack_path / "manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8")
+
+    def test_compatible_min_version_loads(self, tmp_path):
+        self._make_pack(tmp_path, "compatible", {
+            "name": "Compatible",
+            "format": "personality-pack-v1",
+            "type": "personality",
+            "min_tomodesk_version": __version__,
+        })
+        mgr = PersonalityPackManager(str(tmp_path))
+        mgr.scan_packs()
+        assert "Compatible" in mgr.list_packs()
+
+    def test_future_min_version_skipped_with_warning(self, tmp_path, caplog):
+        self._make_pack(tmp_path, "future", {
+            "name": "Future Pack",
+            "format": "personality-pack-v1",
+            "type": "personality",
+            "min_tomodesk_version": "99.0.0",
+        })
+        mgr = PersonalityPackManager(str(tmp_path))
+        with caplog.at_level(logging.WARNING,
+                             logger="src.personality.personality_pack"):
+            mgr.scan_packs()
+        assert "Future Pack" not in mgr.list_packs()
+        assert any(
+            "Future Pack" in rec.message and "99.0.0" in rec.message
+            and __version__ in rec.message
+            for rec in caplog.records
+        )
+
+    def test_malformed_min_version_allowed_with_warning(self, tmp_path, caplog):
+        self._make_pack(tmp_path, "malformed", {
+            "name": "Malformed Pack",
+            "format": "personality-pack-v1",
+            "type": "personality",
+            "min_tomodesk_version": "not-a-version",
+        })
+        mgr = PersonalityPackManager(str(tmp_path))
+        with caplog.at_level(logging.WARNING,
+                             logger="src.personality.personality_pack"):
+            mgr.scan_packs()
+        assert "Malformed Pack" in mgr.list_packs()
+        assert any(
+            "Malformed Pack" in rec.message and "malformed" in rec.message
+            for rec in caplog.records
+        )
+
+    def test_missing_or_empty_min_version_allowed(self, tmp_path):
+        self._make_pack(tmp_path, "missing", {
+            "name": "Missing",
+            "format": "personality-pack-v1",
+        })
+        self._make_pack(tmp_path, "empty", {
+            "name": "Empty",
+            "format": "personality-pack-v1",
+            "min_tomodesk_version": "",
+        })
+        mgr = PersonalityPackManager(str(tmp_path))
+        mgr.scan_packs()
+        assert sorted(mgr.list_packs()) == ["Empty", "Missing"]
+
+    def test_prerelease_suffix_tolerated(self, tmp_path):
+        self._make_pack(tmp_path, "prerelease", {
+            "name": "Prerelease",
+            "format": "personality-pack-v1",
+            "min_tomodesk_version": "1.0.0-beta.1",
+        })
+        mgr = PersonalityPackManager(str(tmp_path))
+        mgr.scan_packs()
+        assert "Prerelease" in mgr.list_packs()
+
+    def test_zip_pack_incompatible_min_version_skipped(self, tmp_path, caplog):
+        zip_path = tmp_path / "future_zip.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "name": "Future Zip",
+                "format": "personality-pack-v1",
+                "type": "personality",
+                "min_tomodesk_version": "99.0.0",
+            }))
+            zf.writestr("phrases/greeting.json",
+                        json.dumps({"greeting": ["Hi"]}))
+        mgr = PersonalityPackManager(str(tmp_path))
+        with caplog.at_level(logging.WARNING,
+                             logger="src.personality.personality_pack"):
+            mgr.scan_packs()
+        assert "Future Zip" not in mgr.list_packs()
+        assert any(
+            "Future Zip" in rec.message and "99.0.0" in rec.message
+            for rec in caplog.records
+        )
+
+    def test_legacy_yaml_future_min_version_skipped(self, tmp_path, caplog):
+        pack_path = tmp_path / "legacy_future"
+        pack_path.mkdir()
+        (pack_path / "manifest.yaml").write_text(
+            yaml.dump({
+                "name": "Legacy Future",
+                "type": "personality",
+                "min_tomodesk_version": "99.0.0",
+            }),
+            encoding="utf-8",
+        )
+        mgr = PersonalityPackManager(str(tmp_path))
+        with caplog.at_level(logging.WARNING,
+                             logger="src.personality.personality_pack"):
+            mgr.scan_packs()
+        assert "Legacy Future" not in mgr.list_packs()
+        assert any(
+            "Legacy Future" in rec.message and "99.0.0" in rec.message
+            for rec in caplog.records
+        )

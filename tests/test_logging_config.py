@@ -8,6 +8,7 @@ from src.config.logging_config import (
     SensitiveDataFilter,
     _add_redaction_filter,
     _redact_sensitive,
+    apply_log_level,
     setup_logging,
 )
 
@@ -86,6 +87,7 @@ def isolated_logging(monkeypatch):
     original_filters = list(state.root.filters)
     original_level = state.root.level
     monkeypatch.setattr(logging_config, "_initialized", False)
+    monkeypatch.setattr(logging_config, "_console_level", logging.INFO)
     try:
         yield state
     finally:
@@ -225,3 +227,73 @@ class TestSetupLogging:
         assert "[REDACTED]" in output
         assert "sk-abcdef1234567890abcdef" not in output
         assert "ghp_xxxxxxxxxxxxxxxxxxxx" not in output
+
+
+class TestApplyLogLevel:
+    @staticmethod
+    def _console_handler(handlers):
+        return next(
+            h for h in handlers
+            if getattr(h, logging_config._CONSOLE_HANDLER_ATTR, False)
+        )
+
+    @staticmethod
+    def _file_handler(handlers):
+        return next(h for h in handlers if isinstance(h, logging.FileHandler))
+
+    @pytest.mark.parametrize(
+        "level, expected",
+        [
+            ("DEBUG", logging.DEBUG),
+            ("INFO", logging.INFO),
+            ("WARNING", logging.WARNING),
+            ("ERROR", logging.ERROR),
+        ],
+    )
+    def test_applies_level_to_console_only(
+        self, isolated_logging, tmp_path, level, expected
+    ):
+        setup_logging(tmp_path)
+        handlers = isolated_logging.added_handlers
+
+        apply_log_level(level)
+
+        assert self._console_handler(handlers).level == expected
+        assert self._file_handler(handlers).level == logging.DEBUG
+        assert isolated_logging.root.level == logging.DEBUG
+
+    @pytest.mark.parametrize("level", ["debug", "Info", "wArNiNg", "error"])
+    def test_level_is_case_insensitive(self, isolated_logging, tmp_path, level):
+        setup_logging(tmp_path)
+        console = self._console_handler(isolated_logging.added_handlers)
+
+        apply_log_level(level)
+
+        assert console.level == getattr(logging, level.upper())
+
+    @pytest.mark.parametrize("level", ["", "   ", "verbose", "TRACE", None])
+    def test_invalid_level_falls_back_to_info_with_warning(
+        self, isolated_logging, tmp_path, caplog, level
+    ):
+        setup_logging(tmp_path)
+        console = self._console_handler(isolated_logging.added_handlers)
+        console.setLevel(logging.DEBUG)
+
+        with caplog.at_level(logging.WARNING):
+            apply_log_level(level)
+
+        assert console.level == logging.INFO
+        assert "Invalid logs.level" in caplog.text
+
+    def test_level_applied_before_setup_logging(
+        self, isolated_logging, tmp_path
+    ):
+        apply_log_level("error")
+        setup_logging(tmp_path)
+
+        console = self._console_handler(isolated_logging.added_handlers)
+        assert console.level == logging.ERROR
+
+    def test_safe_without_console_handler(self, isolated_logging):
+        apply_log_level("DEBUG")  # must not raise
+        apply_log_level("not-a-level")  # must not raise

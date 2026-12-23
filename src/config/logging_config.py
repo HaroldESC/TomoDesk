@@ -7,6 +7,43 @@ from src.config.paths import log_dir as default_log_dir
 
 
 _initialized = False
+_CONSOLE_HANDLER_ATTR = "_tomodesk_console_handler"
+_CONSOLE_LEVELS: dict[str, int] = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+}
+_console_level: int = logging.INFO
+
+logger = logging.getLogger(__name__)
+
+
+def _resolve_console_level(level: str) -> int:
+    """Traduce ``logs.level`` al nivel de logging, cayendo a INFO si no es válido."""
+    if isinstance(level, str):
+        normalized = level.strip().upper()
+        if normalized in _CONSOLE_LEVELS:
+            return _CONSOLE_LEVELS[normalized]
+    logger.warning(
+        "Invalid logs.level %r; falling back to INFO", level
+    )
+    return logging.INFO
+
+
+def apply_log_level(level: str) -> None:
+    """Aplica ``logs.level`` al handler de consola en caliente.
+
+    El root logger y el fichero de log se mantienen en DEBUG para diagnóstico;
+    solo la consola obedece el nivel configurado. Es seguro llamarla antes o
+    después de ``setup_logging`` y cuando no hay ningún handler de consola.
+    """
+    global _console_level
+    resolved = _resolve_console_level(level)
+    _console_level = resolved
+    for handler in logging.getLogger().handlers:
+        if getattr(handler, _CONSOLE_HANDLER_ATTR, False):
+            handler.setLevel(resolved)
 
 
 _SENSITIVE_PATTERNS: list[tuple[str, str]] = [
@@ -87,7 +124,8 @@ def setup_logging(log_dir: Path | None = None) -> None:
         pass
 
     console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(logging.INFO)
+    console_handler.setLevel(_console_level)
+    setattr(console_handler, _CONSOLE_HANDLER_ATTR, True)
     console_handler.setFormatter(formatter)
 
     root_logger.addHandler(console_handler)

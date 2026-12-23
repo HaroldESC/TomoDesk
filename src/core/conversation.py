@@ -55,6 +55,9 @@ class ConversationEngine:
 
         suggestion = suggest_memory_from_conversation(self._memory_manager, message_count_threshold=15)
         if suggestion:
+            self._memory_manager.add_episodic_log(
+                suggestion, 0.0, "suggestion", chroma_id=None
+            )
             response += f"\n\n{suggestion}"
 
         self._trigger_episodic_check()
@@ -76,6 +79,9 @@ class ConversationEngine:
 
         suggestion = suggest_memory_from_conversation(self._memory_manager, message_count_threshold=15)
         if suggestion:
+            self._memory_manager.add_episodic_log(
+                suggestion, 0.0, "suggestion", chroma_id=None
+            )
             yield f"\n\n{suggestion}"
 
         self._trigger_episodic_check()

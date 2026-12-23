@@ -25,34 +25,40 @@ class PromptBuilder:
                           + "\n\n" + context)
 
         if include_memories:
-            episodic = self._memory_manager.query_episodic(user_input, n=3)
-            relevant_episodic = [m for m in episodic if m.get("distance", 0) < 1.5]
-            if relevant_episodic:
-                relevant_text = "\n".join([
-                    f"- [{m.get('metadata', {}).get('timestamp', 'Unknown')}] {m.get('document', '')}"
-                    for m in relevant_episodic
-                ])
-                system_content += f"\n\n[Important Memories]\n{relevant_text}"
+            memory_config = self._config.get("memory", {})
+            if memory_config.get("long_term_enabled", True):
+                episodic = self._memory_manager.query_episodic(user_input, n=3)
+                relevant_episodic = [m for m in episodic if m.get("distance", 0) < 1.5]
+                if relevant_episodic:
+                    relevant_text = "\n".join([
+                        f"- [{m.get('metadata', {}).get('timestamp', 'Unknown')}] {m.get('document', '')}"
+                        for m in relevant_episodic
+                    ])
+                    system_content += f"\n\n[Important Memories]\n{relevant_text}"
 
-            long_term = self._memory_manager.query_memories(user_input, n=3)
-            relevant_lt = [m for m in long_term if m.get("distance", 0) < 1.5]
-            if relevant_lt:
-                lt_text = "\n".join([
-                    f"- {m.get('document', '')}" for m in relevant_lt
-                ])
-                system_content += f"\n\n[Things I Know About You]\n{lt_text}"
+                long_term = self._memory_manager.query_memories(user_input, n=3)
+                relevant_lt = [m for m in long_term if m.get("distance", 0) < 1.5]
+                if relevant_lt:
+                    lt_text = "\n".join([
+                        f"- {m.get('document', '')}" for m in relevant_lt
+                    ])
+                    system_content += f"\n\n[Things I Know About You]\n{lt_text}"
 
-            relevant_notes = self._memory_manager.search_notes_semantic(
-                user_input, n=2
-            )
-            if relevant_notes:
-                notes_text = "\n".join(
-                    [
-                        f"- Note: {n.get('metadata', {}).get('title', 'Untitled')}"
-                        for n in relevant_notes
-                    ]
+            if (
+                memory_config.get("medium_term_enabled", True)
+                and memory_config.get("include_notes", True)
+            ):
+                relevant_notes = self._memory_manager.search_notes_semantic(
+                    user_input, n=2
                 )
-                system_content += f"\n\n[Relevant Notes]\n{notes_text}"
+                if relevant_notes:
+                    notes_text = "\n".join(
+                        [
+                            f"- Note: {n.get('metadata', {}).get('title', 'Untitled')}"
+                            for n in relevant_notes
+                        ]
+                    )
+                    system_content += f"\n\n[Relevant Notes]\n{notes_text}"
 
         messages.append({"role": "system", "content": system_content})
 

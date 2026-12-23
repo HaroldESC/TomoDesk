@@ -142,7 +142,6 @@ def _initialize(config):
         pack_manager=pack_manager,
     )
     event_monitor.set_trigger_callback(proactive_engine.handle_trigger)
-    proactive_engine.start_random_timer()
 
     prompt_builder = PromptBuilder(config, context_builder, memory_manager, i18n=i18n)
 
@@ -165,21 +164,25 @@ def _initialize(config):
     }
     _validate_run_deps(deps)
 
-    # Los monitores arrancan al final: si lo hicieran antes, sus hilos
-    # dispararian triggers y recordatorios sin callback asignado (eventos
-    # descartados en silencio y recordatorios marcados como vistos sin
-    # entregarse). Ver _start_background_monitors.
-    _start_background_monitors(deps)
+    # Los monitores no arrancan aqui: run_cli / _on_init_complete cablean los
+    # callbacks de entrega y el overlay antes de llamar a
+    # _start_background_monitors. Si arrancaran antes, los triggers y
+    # recordatorios se consumirian sin poder entregarse.
 
     return deps
 
 
 def _start_background_monitors(deps: dict) -> None:
-    """Arranca event_monitor y reminder_checker ya con sus callbacks puestos."""
+    """Arranca los monitores ya con sus callbacks y el overlay listos."""
     for name in ("event_monitor", "reminder_checker"):
         service = deps.get(name)
-        if service is not None:
+        if service is not None and hasattr(service, "start"):
             service.start()
+    proactive_engine = deps.get("proactive_engine")
+    if proactive_engine is not None:
+        start_timer = getattr(proactive_engine, "start_random_timer", None)
+        if callable(start_timer):
+            start_timer()
 
 
 _REQUIRED_RUN_KEYS: set = {
@@ -439,6 +442,7 @@ def run_gui(config):
                                 state_manager=deps["state_manager"],
                                 event_monitor=deps["event_monitor"])
         overlay_ref["overlay"] = overlay
+        _start_background_monitors(deps)
 
         from src.gui.windows.main_window import MainWindow
         window = MainWindow(**deps, overlay=overlay)
@@ -606,13 +610,13 @@ def run_cli(config):
     def on_proactive_comment(comment: str, trigger_type: str):
         print(f"\n[TOMO] {comment}\n> ", end="", flush=True)
 
-    proactive_engine.set_delivery_callback(on_proactive_comment)
-    proactive_engine.handle_trigger("session_start")
-
     def on_reminder(message: str):
         print(f"\n[REMINDER] {message}\n> ", end="", flush=True)
 
+    proactive_engine.set_delivery_callback(on_proactive_comment)
     reminder_checker.set_callback(on_reminder)
+    _start_background_monitors(deps)
+    proactive_engine.handle_trigger("session_start")
 
     logger.info("Ollama connected. Starting chat...")
     print(f"\n{'='*50}")
@@ -761,10 +765,11 @@ def main():
     parser.add_argument("--cli", action="store_true", help="Launch console/CLI mode (default in source)")
     args = parser.parse_args()
 
-    from src.config.logging_config import setup_logging
+    from src.config.logging_config import apply_log_level, setup_logging
     from src.config.config import load_config
     setup_logging()
     config = load_config()
+    apply_log_level(config.get("logs", {}).get("level", "INFO"))
 
     packaged = paths.is_frozen()
     if args.gui or (packaged and not args.cli):

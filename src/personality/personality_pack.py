@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
+from src import __version__
 from src.personality.zip_security import is_safe_zip_member, validate_zip_archive
 
 logger = logging.getLogger(__name__)
@@ -12,6 +13,32 @@ logger = logging.getLogger(__name__)
 PERSONALITY_PACK_FORMAT = "personality-pack-v1"
 MANIFEST_NAME = "manifest.json"
 LEGACY_MANIFEST_NAME = "manifest.yaml"
+
+
+def _parse_version(version: Any) -> Optional[tuple[int, ...]]:
+    """Parse a dotted numeric version such as ``1.9.0``.
+
+    An optional leading ``v`` and suffixes separated by ``-``, ``+`` or
+    whitespace (e.g. ``1.9.0-beta.1``) are ignored. Returns ``None`` when the
+    value is not a string or has no valid numeric components.
+    """
+    if not isinstance(version, str):
+        return None
+    text = version.strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    core = re.split(r"[-+\s]", text, maxsplit=1)[0]
+    if not core or not re.fullmatch(r"\d+(?:\.\d+)*", core):
+        return None
+    return tuple(int(part) for part in core.split("."))
+
+
+def _version_greater(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+    """Compare two numeric version tuples, padding shorter ones with zeros."""
+    length = max(len(a), len(b))
+    a_padded = a + (0,) * (length - len(a))
+    b_padded = b + (0,) * (length - len(b))
+    return a_padded > b_padded
 
 
 def _safe_pack_name(name: str, fallback: str) -> str:
@@ -126,6 +153,8 @@ class PersonalityPackManager:
             return
 
         name = _safe_pack_name(manifest.get("name", pack_path.name), pack_path.name)
+        if not self._check_min_version(manifest, name, pack_path):
+            return
         self._packs[name] = {
             "manifest": manifest,
             "path": pack_path,
@@ -153,6 +182,8 @@ class PersonalityPackManager:
                 if not self._valid_format(manifest):
                     return
                 name = _safe_pack_name(manifest.get("name", zip_path.stem), zip_path.stem)
+                if not self._check_min_version(manifest, name, zip_path):
+                    return
 
                 self._packs[name] = {
                     "manifest": manifest,
@@ -174,6 +205,37 @@ class PersonalityPackManager:
                 logger.info(f"Loaded ZIP pack: {name}")
         except Exception as e:
             logger.error(f"Failed to load ZIP pack {zip_path}: {e}")
+
+    @staticmethod
+    def _check_min_version(manifest: dict, pack_name: str, source: Path) -> bool:
+        """Validate ``min_tomodesk_version`` against the running app version.
+
+        Missing/empty values are allowed. Unparseable values log a warning and
+        are allowed for backwards compatibility with legacy packs. A valid
+        minimum version greater than the current one rejects the pack.
+        """
+        raw = manifest.get("min_tomodesk_version")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return True
+
+        current_str = __version__
+        required = _parse_version(raw)
+        current = _parse_version(current_str)
+        if required is None or current is None:
+            logger.warning(
+                "Pack '%s' (%s) has malformed min_tomodesk_version %r; "
+                "allowing it (current TomoDesk version %s)",
+                pack_name, source, raw, current_str,
+            )
+            return True
+        if _version_greater(required, current):
+            logger.warning(
+                "Skipping pack '%s' (%s): requires TomoDesk >= %s, "
+                "current version is %s",
+                pack_name, source, raw, current_str,
+            )
+            return False
+        return True
 
     @staticmethod
     def _valid_format(manifest: dict) -> bool:

@@ -214,6 +214,115 @@ class TestBackgroundMonitorStartup:
         main._start_background_monitors({"event_monitor": None})
         none_monitor.start.assert_not_called()
 
+    def test_start_background_monitors_starts_proactive_timer(self):
+        import main
+
+        proactive_engine = MagicMock()
+        deps = {
+            "event_monitor": MagicMock(),
+            "reminder_checker": MagicMock(),
+            "proactive_engine": proactive_engine,
+        }
+        main._start_background_monitors(deps)
+        proactive_engine.start_random_timer.assert_called_once_with()
+
+    def test_start_background_monitors_tolerates_missing_proactive_engine(self):
+        import main
+
+        main._start_background_monitors({"proactive_engine": None})
+        main._start_background_monitors({"proactive_engine": object()})
+
+    def test_initialize_does_not_start_monitors_before_callbacks(self, monkeypatch):
+        """_initialize deja el arranque a run_cli / _on_init_complete."""
+        import sys
+        from types import ModuleType
+        from unittest.mock import MagicMock
+
+        import main
+
+        created = {}
+
+        class _FakeProactiveEngine:
+            def __init__(self, *args, **kwargs):
+                self.start_random_timer = MagicMock()
+                self.handle_trigger = MagicMock()
+                self.stop_random_timer = MagicMock()
+                created["proactive_engine"] = self
+
+        class _FakeMemoryManager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+        class _FakeStateManager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def load_from_preferences(self, memory_manager):
+                pass
+
+        class _FakeCredentialManager:
+            def get_secret(self, key):
+                return None
+
+        class _FakeMonitor:
+            def __init__(self, *args, **kwargs):
+                self.set_trigger_callback = MagicMock()
+                self.start = MagicMock()
+
+        def _module(name, **attrs):
+            mod = ModuleType(name)
+            for key, value in attrs.items():
+                setattr(mod, key, value)
+            return mod
+
+        fake_modules = {
+            "src.memory.memory": _module("src.memory.memory", MemoryManager=_FakeMemoryManager),
+            "src.core.state": _module("src.core.state", StateManager=_FakeStateManager),
+            "src.llm.proactive_policy": _module(
+                "src.llm.proactive_policy", ProactivePolicy=MagicMock()
+            ),
+            "src.personality.comment_loader": _module(
+                "src.personality.comment_loader", CommentLoader=MagicMock()
+            ),
+            "src.llm.llm": _module(
+                "src.llm.llm", create_provider=MagicMock(return_value=MagicMock())
+            ),
+            "src.core.context": _module("src.core.context", ContextBuilder=MagicMock()),
+            "src.llm.proactive_engine": _module(
+                "src.llm.proactive_engine", ProactiveEngine=_FakeProactiveEngine
+            ),
+            "src.llm.prompts": _module("src.llm.prompts", PromptBuilder=MagicMock()),
+            "src.memory.episodic_summarizer": _module(
+                "src.memory.episodic_summarizer", EpisodicSummarizer=MagicMock()
+            ),
+            "src.core.conversation": _module(
+                "src.core.conversation", ConversationEngine=MagicMock()
+            ),
+            "src.config.credentials": _module(
+                "src.config.credentials", CredentialManager=_FakeCredentialManager
+            ),
+        }
+        for name, module in fake_modules.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        monkeypatch.setattr(main.paths, "ensure_user_dirs", lambda: None)
+        monkeypatch.setattr(main.paths, "resolve", lambda *args: Path("dummy"))
+        monkeypatch.setattr(main.atexit, "register", lambda *args, **kwargs: None)
+        monkeypatch.setattr(main, "_init_i18n", lambda cfg: MagicMock())
+        monkeypatch.setattr(main, "_init_db", lambda cfg: MagicMock())
+        monkeypatch.setattr(main, "_init_chroma", lambda cfg: MagicMock())
+        monkeypatch.setattr(main, "_init_pack_manager", lambda cfg: MagicMock())
+        monkeypatch.setattr(main, "_init_event_monitor", lambda *a: _FakeMonitor())
+        monkeypatch.setattr(main, "_init_reminder_checker", lambda *a: _FakeMonitor())
+        start_monitors = MagicMock()
+        monkeypatch.setattr(main, "_start_background_monitors", start_monitors)
+
+        deps = main._initialize({"llm": {}, "personality": {}})
+
+        start_monitors.assert_not_called()
+        assert deps["event_monitor"].start.call_count == 0
+        assert deps["reminder_checker"].start.call_count == 0
+        created["proactive_engine"].start_random_timer.assert_not_called()
+
 
 class TestMainWindowPositioning:
     """La ventana solo se centra en su primera aparicion."""

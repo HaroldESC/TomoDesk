@@ -70,6 +70,70 @@ def test_build_messages_without_memories(config, mock_context_builder, mock_memo
     assert "[Important Memories]" not in messages[0]["content"]
 
 
+def test_build_messages_include_notes_false_skips_notes(
+    config, mock_context_builder, mock_memory_manager
+):
+    config["memory"] = {"include_notes": False}
+    mock_memory_manager.search_notes_semantic.return_value = [
+        {"metadata": {"title": "Python notes"}}
+    ]
+
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    messages = builder.build_messages("test query")
+
+    mock_memory_manager.search_notes_semantic.assert_not_called()
+    assert "[Relevant Notes]" not in messages[0]["content"]
+
+
+def test_build_messages_medium_term_disabled_skips_notes(
+    config, mock_context_builder, mock_memory_manager
+):
+    config["memory"] = {"medium_term_enabled": False}
+    mock_memory_manager.search_notes_semantic.return_value = [
+        {"metadata": {"title": "Python notes"}}
+    ]
+
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    messages = builder.build_messages("test query")
+
+    mock_memory_manager.search_notes_semantic.assert_not_called()
+    assert "[Relevant Notes]" not in messages[0]["content"]
+
+
+def test_build_messages_long_term_disabled_skips_memories(
+    config, mock_context_builder, mock_memory_manager
+):
+    config["memory"] = {"long_term_enabled": False}
+    mock_memory_manager.query_episodic.return_value = [
+        {"document": "User likes Python", "distance": 0.5}
+    ]
+    mock_memory_manager.query_memories.return_value = [
+        {"document": "User prefers dark mode", "distance": 0.3}
+    ]
+
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    messages = builder.build_messages("test query")
+
+    mock_memory_manager.query_episodic.assert_not_called()
+    mock_memory_manager.query_memories.assert_not_called()
+    assert "[Important Memories]" not in messages[0]["content"]
+    assert "[Things I Know About You]" not in messages[0]["content"]
+
+
+def test_build_messages_defaults_memory_flags_true(
+    config, mock_context_builder, mock_memory_manager
+):
+    mock_memory_manager.search_notes_semantic.return_value = [
+        {"metadata": {"title": "Python notes"}}
+    ]
+
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    messages = builder.build_messages("test query")
+
+    mock_memory_manager.search_notes_semantic.assert_called_once()
+    assert "[Relevant Notes]" in messages[0]["content"]
+
+
 def test_build_proactive_prompt(config, mock_context_builder, mock_memory_manager):
     builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
     messages = builder.build_proactive_prompt("User opened Spotify")

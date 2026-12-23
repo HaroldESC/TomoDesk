@@ -29,13 +29,17 @@ class MemoryManager:
         self._db = db_manager
         self._chroma = chroma_manager
         self._config = config
-        self._max_short_term = config["memory"].get("max_short_term_messages", 20)
+        memory_config = config.get("memory", {})
+        self._max_short_term = memory_config.get("max_short_term_messages", 20)
+        self._short_term_enabled = bool(memory_config.get("short_term_enabled", True))
         self.short_term_messages: List[Dict[str, str]] = []
         self._short_term_lock = threading.Lock()
 
     # ── Short-term memory ──────────────────────────────────────────────
 
     def add_message(self, role: str, content: str) -> None:
+        if not self._short_term_enabled:
+            return
         with self._short_term_lock:
             self.short_term_messages.append(
                 {"role": role, "content": content, "timestamp": datetime.now().isoformat()}
@@ -44,6 +48,8 @@ class MemoryManager:
                 self.short_term_messages.pop(0)
 
     def get_recent_messages(self, n: int | None = None) -> List[Dict[str, str]]:
+        if not self._short_term_enabled:
+            return []
         with self._short_term_lock:
             if n is None:
                 return list(self.short_term_messages)
