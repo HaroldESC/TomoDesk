@@ -17,6 +17,17 @@ target tier, not a hard commitment:
 
 ## Released
 
+### v1.9.1
+
+- Episodic suggestions delivered in chat are logged as `source='suggestion'` so
+  they are not repeated by `has_recent_suggestion()`.
+- Runtime memory toggles (`short_term_enabled`, `medium_term_enabled`,
+  `include_notes`, `long_term_enabled`) are honoured.
+- `logs.level` is applied live to the console handler and from Settings.
+- Personality packs validate `min_tomodesk_version` against the app version.
+- Background monitors and the proactive timer start only after their callbacks
+  (and the GUI overlay) are wired.
+
 ### v1.9.0
 
 - Custom window-sitting animations: sprite packs can map `SITTING_MOVE`,

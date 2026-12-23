@@ -5,6 +5,44 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-22
+
+### Fixed
+
+- Episodic-memory suggestions delivered in chat are now recorded in
+  `episodic_log` with `source='suggestion'` (SQLite only, importance `0.0`,
+  `chroma_id=None`), so `has_recent_suggestion()` no longer repeats the same
+  suggestion.
+- Memory toggles from the `memory` config section are honoured at runtime
+  (all default to `True`): `short_term_enabled=False` stops accumulating and
+  delivering chat history, `medium_term_enabled=False` or `include_notes=False`
+  skips semantic note search, and `long_term_enabled=False` omits episodic and
+  long-term memories from the prompt.
+- `_initialize` no longer starts the event monitor, reminder checker or
+  proactive random timer before their delivery callbacks are wired.
+  `_start_background_monitors(deps)` starts them, and `run_cli` /
+  `_on_init_complete` register the callbacks (and the overlay in GUI mode)
+  first.
+
+### Changed
+
+- `logs.level` is applied live to the console handler through
+  `apply_log_level()` (the root logger and file handler stay at DEBUG).
+  `DEBUG`, `INFO`, `WARNING` and `ERROR` are case-insensitive, an invalid value
+  falls back to `INFO` with a warning, and the level is applied at startup and
+  when saving Settings.
+- Personality packs (directory, ZIP and legacy YAML) validate
+  `min_tomodesk_version` against `src.__version__`: absent or empty allows
+  loading, a valid higher version is rejected with a warning, and a malformed
+  value warns and allows loading.
+
+### Tests
+
+- Regression coverage for the logged suggestion, the runtime memory toggles,
+  hot-applied `logs.level`, pack `min_tomodesk_version` validation and the
+  background-monitor startup order. Suite grows from 1537 passed / 1 skipped
+  to 1572 passed / 1 skipped.
+
 ## [1.9.0] - 2026-12-22
 
 ### Added
@@ -414,3 +452,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.8.0]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.8.0
 [1.8.1]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.8.1
 [1.9.0]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.9.0
+[1.9.1]: https://github.com/HaroldESC/TomoDesk/releases/tag/v1.9.1
