@@ -380,7 +380,7 @@
       "discard_confirm": "Discard",
       "discard_cancel": "Keep editing",
       "provider_apply_error": "Could not apply the provider: {error}",
-      "active_provider": "Active provider: {provider} ? {model}",
+      "active_provider": "Active provider: {provider} · {model}",
       "validate_provider": "Test connection",
       "discover_models": "Discover",
       "detect_local_models": "Detect",
@@ -431,7 +431,7 @@
     "radiant": "{name} is radiant today ✨",
     "curious": "{name} is curious about what you're doing...",
     "listening": "{name} is listening.",
-    "provider_indicator": "{provider} ? {model}"
+    "provider_indicator": "{provider} · {model}"
   },
   "tray": {
     "welcome_title": "TomoDesk",

@@ -249,6 +249,43 @@ def test_locale_files_declare_the_same_keys():
     assert not only_es, f"claves solo en ES: {sorted(only_es)}"
 
 
+def test_locale_files_have_no_mojibake_or_lost_accents():
+    """Las cadenas nuevas deben conservar tildes y signos reales (no '?')."""
+    def flatten_values(data, prefix=""):
+        out = {}
+        for key, value in data.items():
+            dotted = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                out.update(flatten_values(value, dotted))
+            else:
+                out[dotted] = value
+        return out
+
+    for lang in ("en", "es"):
+        data = json.loads(
+            (LOCALES_DIR / f"{lang}.json").read_text(encoding="utf-8")
+        )
+        for key, text in flatten_values(data).items():
+            assert "\ufffd" not in text, f"{lang}:{key} contiene U+FFFD"
+            assert "Ã" not in text and "Â" not in text, (
+                f"{lang}:{key} contiene mojibake"
+            )
+
+    es = flatten_values(
+        json.loads((LOCALES_DIR / "es.json").read_text(encoding="utf-8"))
+    )
+    assert es["setup.one_step_body"].startswith("Elige cómo usará")
+    assert es["providers.validation.ok"].startswith("Conexión")
+    assert es["providers.validation.auth_failed"].startswith("Falló")
+    assert "·" in es["status.provider_indicator"]
+    assert "·" in es["dialogs.settings.active_provider"]
+    en = flatten_values(
+        json.loads((LOCALES_DIR / "en.json").read_text(encoding="utf-8"))
+    )
+    assert "·" in en["status.provider_indicator"]
+    assert "·" in en["dialogs.settings.active_provider"]
+
+
 def test_placeholders_match_between_languages():
     """Las plantillas {x} deben coincidir para no romper el formateo."""
     en = json.loads((LOCALES_DIR / "en.json").read_text(encoding="utf-8"))
