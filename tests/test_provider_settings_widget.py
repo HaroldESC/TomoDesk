@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
 from src.gui.widgets import provider_settings as ps
@@ -83,6 +84,25 @@ class TestDynamicFields:
     def test_provider_selector_can_be_hidden(self, widget):
         w = widget(show_provider_selector=False)
         assert w._provider_row.isHidden() is True
+
+    def test_advanced_options_visible_by_default(self, widget):
+        w = widget()
+        assert w._advanced_toggle is None
+        assert w._advanced_container is None
+        assert w._timeout_row.isHidden() is False
+
+    def test_collapse_advanced_hides_and_toggles_rows(self, widget):
+        w = widget(collapse_advanced=True)
+        assert w._advanced_toggle is not None
+        assert w._advanced_container.isHidden() is True
+        assert w._advanced_toggle.arrowType() == Qt.RightArrow
+        w._advanced_toggle.click()
+        assert w._advanced_container.isHidden() is False
+        assert w._advanced_toggle.arrowType() == Qt.DownArrow
+        assert w._timeout_row.isHidden() is False
+        w._advanced_toggle.click()
+        assert w._advanced_container.isHidden() is True
+        assert w._advanced_toggle.arrowType() == Qt.RightArrow
 
 
 class TestDraftsAndBuild:

@@ -7,17 +7,24 @@ reiniciar: el proveedor se activa en caliente si se paso un runtime.
 """
 
 import copy
+import html
 import logging
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QThread, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QButtonGroup, QDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
-    QPushButton, QRadioButton, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QProgressBar, QPushButton, QRadioButton, QStackedWidget, QVBoxLayout,
+    QWidget,
 )
 
 from src.config.config import get_config_path, save_config
 from src.config.credentials import CredentialManager
-from src.gui.styles.styles import get_style_set
+from src.gui.styles.styles import (
+    get_style_set,
+    setup_card_qss,
+    setup_link_color,
+)
 from src.gui.utils import force_taskbar_entry
 from src.gui.widgets.provider_settings import ProviderSettingsWidget
 from src.llm import download as dl
@@ -58,6 +65,19 @@ def format_size(num_bytes: int) -> str:
     return ""
 
 
+def format_approx_size(num_bytes: int) -> str:
+    """Tamano aproximado legible sin decimales innecesarios (``800 MB``)."""
+    if num_bytes is None or num_bytes < 0:
+        return ""
+    if num_bytes >= 1024 ** 3:
+        return f"{num_bytes / 1024 ** 3:.1f} GB"
+    if num_bytes >= 1024 ** 2:
+        return f"{round(num_bytes / 1024 ** 2)} MB"
+    if num_bytes >= 1024:
+        return f"{round(num_bytes / 1024)} KB"
+    return f"{int(num_bytes)} B"
+
+
 class _DownloadWorker(QThread):
     """Descarga el GGUF del modelo recomendado sin bloquear la UI."""
 
@@ -88,17 +108,31 @@ class _DownloadWorker(QThread):
             self.error.emit(str(exc))
 
 
-class _SizeWorker(QThread):
-    """Consulta el tamano remoto del modelo para la etiqueta informativa."""
+class _ModeCard(QFrame):
+    """Tarjeta completa clicable que envuelve un indicador radial."""
 
-    size_ready = Signal(int)
-
-    def __init__(self, url, parent=None):
+    def __init__(self, radio: QRadioButton, parent=None):
         super().__init__(parent)
-        self._url = url
+        self.radio = radio
+        self.setObjectName("setupCard")
+        self.setProperty("selected", False)
+        self.setCursor(Qt.PointingHandCursor)
+        radio.toggled.connect(self._sync_selected)
+        self._sync_selected(radio.isChecked())
 
-    def run(self) -> None:
-        self.size_ready.emit(dl.remote_content_length(self._url))
+    def _sync_selected(self, checked: bool) -> None:
+        self.setProperty("selected", bool(checked))
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.radio.isEnabled():
+            self.radio.click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class SetupWizard(QDialog):
@@ -108,8 +142,6 @@ class SetupWizard(QDialog):
         self.i18n = i18n
         self.provider_runtime = provider_runtime
         self._download_worker = None
-        self._size_worker = None
-        self._size_started = False
         self._local_ready = False
         self._external_error = ""
         self._applied_mode = MODE_LATER
@@ -120,9 +152,12 @@ class SetupWizard(QDialog):
         self._local_available = is_llama_cpp_available()
 
         theme = config.get("ui", {}).get("theme", "light")
-        self.setStyleSheet(get_style_set(theme)["dialog"])
+        self._theme = theme
+        self.setStyleSheet(
+            get_style_set(theme)["dialog"] + "\n" + setup_card_qss(theme)
+        )
         self.setWindowTitle(self._t("setup.title", "TomoDesk Setup"))
-        self.setMinimumSize(620, 520)
+        self.setMinimumSize(620, 560)
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -133,8 +168,8 @@ class SetupWizard(QDialog):
 
         body = QLabel(self._t(
             "setup.one_step_body",
-            "Choose how TomoDesk will use AI. Local AI is recommended and "
-            "runs on your computer; external providers need a server or API key.",
+            "Choose how to use AI in TomoDesk. You can change this anytime in "
+            "Settings.",
         ))
         body.setWordWrap(True)
         body.setObjectName("secondary")
@@ -186,15 +221,15 @@ class SetupWizard(QDialog):
 
     def _build_mode_options(self, layout) -> None:
         self._local_note = None
-        self._local_radio = self._add_mode_option(
+        self._local_card, self._local_radio = self._add_mode_option(
             layout, MODE_LOCAL,
-            "setup.mode_local", "Local AI (recommended)",
+            "setup.mode_local", "Local AI",
             "setup.mode_local_desc",
-            "Run models directly on your computer. Conversations are not sent "
-            "to an external service.",
+            "Run models on your computer without sending data to the cloud.",
+            recommended=True,
         )
         if not self._local_available:
-            self._local_radio.setEnabled(False)
+            self._local_card.setEnabled(False)
             self._local_radio.setChecked(False)
             self._local_note = QLabel(self._t(
                 "setup.mode_local_unavailable",
@@ -203,16 +238,16 @@ class SetupWizard(QDialog):
             ))
             self._local_note.setWordWrap(True)
             self._local_note.setObjectName("secondary")
-            self._local_note.setContentsMargins(24, 0, 0, 8)
+            self._local_note.setContentsMargins(14, 0, 0, 4)
             layout.addWidget(self._local_note)
 
-        self._external_radio = self._add_mode_option(
+        self._external_card, self._external_radio = self._add_mode_option(
             layout, MODE_EXTERNAL,
-            "setup.mode_external", "External provider",
+            "setup.mode_external", "External API",
             "setup.mode_external_desc",
-            "Use Ollama or an OpenAI-compatible API as your AI provider.",
+            "Use an external provider with an API key.",
         )
-        self._later_radio = self._add_mode_option(
+        self._later_card, self._later_radio = self._add_mode_option(
             layout, MODE_LATER,
             "setup.mode_later", "Configure later",
             "setup.mode_later_desc",
@@ -220,17 +255,48 @@ class SetupWizard(QDialog):
         )
 
     def _add_mode_option(self, layout, mode, title_key, title_fb,
-                         desc_key, desc_fb) -> QRadioButton:
-        radio = QRadioButton(self._t(title_key, title_fb))
+                         desc_key, desc_fb, *, recommended=False) -> tuple:
+        radio = QRadioButton()
+        radio.setObjectName("setupCardRadio")
         radio.setProperty("setup_mode", mode)
+        radio.setAccessibleName(self._t(title_key, title_fb))
         self._mode_group.addButton(radio)
-        layout.addWidget(radio)
+
+        card = _ModeCard(radio)
+        row = QHBoxLayout(card)
+        row.setContentsMargins(14, 12, 14, 12)
+        row.setSpacing(10)
+        row.addWidget(radio, 0, Qt.AlignTop)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
+        title = QLabel(self._t(title_key, title_fb))
+        title.setObjectName("setupCardTitle")
+        title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        title_row.addWidget(title)
+        if recommended:
+            dot = QLabel("·")
+            dot.setObjectName("setupCardTitle")
+            dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            title_row.addWidget(dot)
+            badge = QLabel(self._t("setup.recommended", "Recommended"))
+            badge.setObjectName("setupBadge")
+            badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            title_row.addWidget(badge)
+        title_row.addStretch(1)
+        text_col.addLayout(title_row)
+
         desc = QLabel(self._t(desc_key, desc_fb))
         desc.setWordWrap(True)
-        desc.setObjectName("secondary")
-        desc.setContentsMargins(24, 0, 0, 8)
-        layout.addWidget(desc)
-        return radio
+        desc.setObjectName("setupCardDesc")
+        desc.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        text_col.addWidget(desc)
+
+        row.addLayout(text_col, 1)
+        layout.addWidget(card)
+        return card, radio
 
     def _build_local_panel(self) -> QWidget:
         page = QWidget()
@@ -238,26 +304,34 @@ class SetupWizard(QDialog):
         layout.setAlignment(Qt.AlignTop)
         layout.setSpacing(8)
 
-        self._model_file = dl.DEFAULT_MODEL_FILE
-        llm_cpp = self.config.get("llm", {}).get("llama_cpp", {}) or {}
-        self._model_file = llm_cpp.get("model_file") or self._model_file
-        self._model_url = dl.model_url_from_config(self.config)
-
         self._model_label = QLabel(self._t(
-            "setup.local_model",
-            "Curated model: {model}",
-            model=self._model_file,
+            "setup.local_model_summary",
+            "{model} · approx. {size}",
+            model=CURATED_MODEL.display_name,
+            size=format_approx_size(CURATED_MODEL.approx_size_bytes),
         ))
+        self._model_label.setObjectName("setupCardTitle")
         self._model_label.setWordWrap(True)
         layout.addWidget(self._model_label)
 
-        self._size_label = QLabel(self._t(
-            "setup.local_size",
-            "Approximate size: {size}",
-            size=format_size(CURATED_MODEL.approx_size_bytes),
-        ))
-        self._size_label.setObjectName("secondary")
-        layout.addWidget(self._size_label)
+        note = self._t(
+            "setup.local_license_note",
+            "The model (Meta Llama 3.2) is distributed under the Llama "
+            "Community License.",
+        )
+        link_text = self._t("setup.license_link", "View license")
+        accent = setup_link_color(self._theme)
+        self._license_label = QLabel(
+            f'{html.escape(note)} <a href="{CURATED_MODEL.license_url}" '
+            f'style="color: {accent};">{html.escape(link_text)}</a>'
+        )
+        self._license_label.setObjectName("setupLicense")
+        self._license_label.setWordWrap(True)
+        self._license_label.setTextFormat(Qt.RichText)
+        self._license_label.setOpenExternalLinks(False)
+        self._license_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self._license_label.linkActivated.connect(self._open_license)
+        layout.addWidget(self._license_label)
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 100)
@@ -269,32 +343,17 @@ class SetupWizard(QDialog):
         self._status_label.setWordWrap(True)
         self._status_label.setObjectName("secondary")
         layout.addWidget(self._status_label)
-
-        self._license_label = QLabel(self._t(
-            "dialogs.settings.llama_license_note",
-            "The curated model uses the Llama Community License, not MIT.",
-        ))
-        self._license_label.setWordWrap(True)
-        self._license_label.setObjectName("secondary")
-        layout.addWidget(self._license_label)
-
-        self._skip_label = QLabel(self._t(
-            "setup.skip_download",
-            "You can download the model later from Settings.",
-        ))
-        self._skip_label.setWordWrap(True)
-        self._skip_label.setObjectName("secondary")
-        layout.addWidget(self._skip_label)
         return page
+
+    def _open_license(self, url: str | None = None) -> None:
+        QDesktopServices.openUrl(QUrl(url or CURATED_MODEL.license_url))
 
     def _build_external_panel(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setAlignment(Qt.AlignTop)
 
-        initial_provider = self.config.get("llm", {}).get("provider", PROVIDER_OLLAMA)
-        if initial_provider not in (PROVIDER_OLLAMA, PROVIDER_OPENAI_COMPATIBLE):
-            initial_provider = PROVIDER_OLLAMA
+        initial_provider = PROVIDER_OPENAI_COMPATIBLE
         self.provider_widget = ProviderSettingsWidget(
             self.config,
             self.i18n,
@@ -302,6 +361,7 @@ class SetupWizard(QDialog):
             llama_available=self._local_available,
             show_temperature=False,
             show_active_info=False,
+            collapse_advanced=True,
         )
         self.provider_widget.set_provider(initial_provider)
         self.provider_widget.provider_changed.connect(
@@ -412,26 +472,6 @@ class SetupWizard(QDialog):
         return True
 
     # ── descarga ─────────────────────────────────────────────────────────────
-
-    def _start_size_probe(self) -> None:
-        if self._size_started:
-            return
-        self._size_started = True
-        worker = _SizeWorker(self._model_url, parent=self)
-        self._size_worker = worker
-        worker.size_ready.connect(self._on_size_ready)
-        worker.finished.connect(lambda: setattr(self, "_size_worker", None))
-        worker.start()
-
-    def _on_size_ready(self, size: int) -> None:
-        if not self._alive:
-            return
-        label = format_size(size)
-        if not label:
-            label = self._t("setup.local_size_unknown", "unknown")
-        self._size_label.setText(self._t(
-            "setup.local_size", "Approximate size: {size}", size=label
-        ))
 
     def _start_download(self) -> None:
         if not self._local_available:
@@ -545,7 +585,7 @@ class SetupWizard(QDialog):
         """Saca de la jerarquia los QThread en ejecucion para poder cerrar sin
         destruirlos a mitad de trabajo; terminan solos y se limpian via
         ``finished``."""
-        for worker in (self._size_worker, self._download_worker):
+        for worker in (self._download_worker,):
             if worker is None or not worker.isRunning():
                 continue
             if hasattr(worker, "request_cancel"):

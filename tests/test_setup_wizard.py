@@ -1,7 +1,9 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QDialog, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QLabel, QWidget
 
 from src.gui.windows import setup_wizard as sw
 from src.gui.windows.setup_wizard import (
@@ -10,6 +12,7 @@ from src.gui.windows.setup_wizard import (
     MODE_LOCAL,
     SetupWizard,
     _DownloadWorker,
+    format_approx_size,
     format_size,
 )
 
@@ -65,6 +68,15 @@ class TestFormatSize:
     def test_unknown(self):
         assert format_size(-1) == ""
         assert format_size(None) == ""
+
+    def test_approx_megabytes_have_no_decimal(self):
+        assert format_approx_size(800 * 1024 * 1024) == "800 MB"
+
+    def test_approx_small_sizes(self):
+        assert format_approx_size(None) == ""
+        assert format_approx_size(512) == "512 B"
+        assert format_approx_size(2 * 1024) == "2 KB"
+        assert format_approx_size(int(1.5 * 1024 ** 3)) == "1.5 GB"
 
 
 class TestTranslateHelper:
@@ -139,7 +151,77 @@ class TestSingleScreen:
     def test_one_step_body_present(self, qapp, mock_i18n):
         wizard = SetupWizard(_config(), i18n=mock_i18n)
         try:
+            texts = [label.text() for label in wizard.findChildren(QLabel)]
+            assert (
+                "Choose how to use AI in TomoDesk. You can change this anytime "
+                "in Settings."
+            ) in texts
             assert wizard._next_btn.text() == "Download and start"
+        finally:
+            wizard.close()
+
+    def test_external_mode_defaults_to_openai_compatible(self, qapp, mock_i18n):
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            wizard._external_radio.click()
+            assert wizard.provider_widget.current_provider() == "openai_compatible"
+        finally:
+            wizard.close()
+
+    def test_mode_cards_are_clickable_and_track_selection(self, qapp, mock_i18n):
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            assert wizard._local_card.property("selected") is True
+            assert wizard._external_card.property("selected") is False
+            QTest.mouseClick(wizard._external_card, Qt.LeftButton)
+            assert wizard.selected_mode() == MODE_EXTERNAL
+            assert wizard._external_card.property("selected") is True
+            assert wizard._local_card.property("selected") is False
+            assert wizard._stack.currentIndex() == sw._PANEL_EXTERNAL
+        finally:
+            wizard.close()
+
+    def test_local_card_has_recommended_badge(self, qapp, mock_i18n):
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            badges = [
+                label for label in wizard.findChildren(QLabel)
+                if label.objectName() == "setupBadge"
+            ]
+            assert [badge.text() for badge in badges] == ["Recommended"]
+        finally:
+            wizard.close()
+
+    def test_local_summary_and_license_link(self, qapp, mock_i18n, mocker):
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            assert wizard._model_label.text() == "Llama 3.2 1B · approx. 800 MB"
+            assert "https://llama.com/license/" in wizard._license_label.text()
+            assert "View license" in wizard._license_label.text()
+            assert wizard._license_label.openExternalLinks() is False
+            open_url = mocker.patch.object(sw.QDesktopServices, "openUrl")
+            wizard._license_label.linkActivated.emit(
+                "https://llama.com/license/"
+            )
+            open_url.assert_called_once()
+            assert open_url.call_args.args[0].toString() == (
+                "https://llama.com/license/"
+            )
+        finally:
+            wizard.close()
+
+    def test_external_advanced_options_are_collapsed_by_default(self, qapp, mock_i18n):
+        wizard = SetupWizard(_config(), i18n=mock_i18n)
+        try:
+            pw = wizard.provider_widget
+            assert pw._advanced_toggle is not None
+            assert pw._advanced_container.isHidden() is True
+            assert pw._advanced_toggle.arrowType() == Qt.RightArrow
+            assert pw._timeout_row.isHidden() is False
+            assert pw._ollama_ctx_row.isHidden() is True
+            pw._advanced_toggle.click()
+            assert pw._advanced_container.isHidden() is False
+            assert pw._advanced_toggle.arrowType() == Qt.DownArrow
         finally:
             wizard.close()
 
@@ -152,7 +234,11 @@ class TestDialogStyle:
         wizard = SetupWizard(config, i18n=mock_i18n)
         try:
             assert spy.call_args[0][0] == "light"
-            assert wizard.styleSheet() == sw.get_style_set("light")["dialog"]
+            assert wizard.styleSheet() == (
+                sw.get_style_set("light")["dialog"]
+                + "\n"
+                + sw.setup_card_qss("light")
+            )
         finally:
             wizard.close()
 
@@ -386,7 +472,7 @@ class TestApply:
 
 
 class TestLocalEngineAvailability:
-    def test_absent_disables_local_and_defaults_to_external_ollama(
+    def test_absent_disables_local_and_defaults_to_external_openai(
         self, qapp, mock_i18n, local_engine
     ):
         local_engine(False)
@@ -396,7 +482,7 @@ class TestLocalEngineAvailability:
             assert wizard._local_radio.isChecked() is False
             assert wizard._external_radio.isChecked() is True
             assert wizard.selected_mode() == MODE_EXTERNAL
-            assert wizard.provider_widget.current_provider() == "ollama"
+            assert wizard.provider_widget.current_provider() == "openai_compatible"
             assert wizard._local_note is not None
             assert "does not include" in wizard._local_note.text()
             assert wizard._local_note.isHidden() is False

@@ -17,6 +17,7 @@ ACCENT_LIGHT   = "#DDE1F7"
 
 TEXT_PRIMARY   = "#1E1E30"
 TEXT_SECONDARY = "#5C5C7A"
+TEXT_DESCRIPTION = "#444462"
 TEXT_MUTED     = "#9898B5"
 TEXT_ON_ACCENT = "#FFFFFF"
 
@@ -46,6 +47,7 @@ ACCENT_LIGHT_DK   = "#252842"
 
 TEXT_PRIMARY_DK   = "#E6E6F5"
 TEXT_SECONDARY_DK = "#8E8EAF"
+TEXT_DESCRIPTION_DK = "#B4B4D2"
 TEXT_MUTED_DK     = "#4E4E72"
 TEXT_ON_ACCENT_DK = "#FFFFFF"
 
@@ -137,7 +139,7 @@ QStatusBar::item {{
 }}
 
 /* ── Botones ─────────────────────────────────────────────────────── */
-QPushButton {{
+QPushButton, QDialog > QPushButton {{
     background-color: {c["accent"]};
     color: {c["text_on_accent"]};
     border: none;
@@ -147,14 +149,14 @@ QPushButton {{
     font-weight: 600;
     min-width: 70px;
 }}
-QPushButton:hover {{
+QPushButton:hover, QDialog > QPushButton:hover {{
     background-color: {c["accent_hover"]};
 }}
-QPushButton:pressed {{
+QPushButton:pressed, QDialog > QPushButton:pressed {{
     background-color: {c["accent_pressed"]};
 }}
 
-QPushButton:disabled {{
+QPushButton:disabled, QDialog > QPushButton:disabled {{
     background-color: {c["bg_input"]};
     color: {c["text_muted"]};
 }}
@@ -563,6 +565,7 @@ _LIGHT_TOKENS = {
     "accent_light":   ACCENT_LIGHT,
     "text_primary":   TEXT_PRIMARY,
     "text_secondary": TEXT_SECONDARY,
+    "text_description": TEXT_DESCRIPTION,
     "text_muted":     TEXT_MUTED,
     "text_on_accent": TEXT_ON_ACCENT,
     "border":         BORDER,
@@ -588,6 +591,7 @@ _DARK_TOKENS = {
     "accent_light":   ACCENT_LIGHT_DK,
     "text_primary":   TEXT_PRIMARY_DK,
     "text_secondary": TEXT_SECONDARY_DK,
+    "text_description": TEXT_DESCRIPTION_DK,
     "text_muted":     TEXT_MUTED_DK,
     "text_on_accent": TEXT_ON_ACCENT_DK,
     "border":         BORDER_DK,
@@ -850,3 +854,83 @@ def sprite_preview_qss(theme: str) -> str:
         f"border: 1.5px solid {border}; "
         "border-radius: 8px;"
     )
+
+
+def setup_card_qss(theme: str) -> str:
+    """Estilos de las tarjetas seleccionables del asistente inicial.
+
+    La tarjeta activa mantiene el borde de acento y un fondo más claro que la
+    inactiva; título y descripción suben de contraste para no perderse sobre
+    el fondo del diálogo. Las opciones avanzadas usan un botón plano.
+    """
+    dark = theme == "dark"
+    t = _theme_tokens(theme)
+    card_bg = t["bg_input"] if dark else t["bg_window"]
+    card_bg_selected = t["bg_hover"] if dark else t["bg_surface"]
+    return f"""
+QFrame#setupCard {{
+    background-color: {card_bg};
+    border: 1.5px solid {t["border"]};
+    border-radius: 10px;
+}}
+QFrame#setupCard:hover {{
+    background-color: {t["bg_hover"]};
+    border-color: {t["border_focus"]};
+}}
+QFrame#setupCard[selected="true"] {{
+    background-color: {card_bg_selected};
+    border: 1.5px solid {t["accent"]};
+}}
+QFrame#setupCard[selected="true"]:hover {{
+    background-color: {card_bg_selected};
+    border-color: {t["accent_hover"]};
+}}
+QFrame#setupCard:disabled {{
+    background-color: {card_bg};
+    border-color: {t["border"]};
+}}
+QLabel#setupCardTitle {{
+    background: transparent;
+    color: {t["text_primary"]};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QLabel#setupCardDesc {{
+    background: transparent;
+    color: {t["text_description"]};
+    font-size: 12px;
+    font-weight: 400;
+}}
+QLabel#setupBadge {{
+    background-color: {t["accent_light"]};
+    color: {t["accent"]};
+    border-radius: 8px;
+    padding: 1px 8px;
+    font-size: 10px;
+    font-weight: 700;
+}}
+QLabel#setupLicense {{
+    background: transparent;
+    color: {t["text_description"]};
+    font-size: 11px;
+}}
+QRadioButton#setupCardRadio {{
+    background: transparent;
+}}
+QToolButton#advancedToggle {{
+    background: transparent;
+    border: none;
+    color: {t["text_secondary"]};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 0;
+}}
+QToolButton#advancedToggle:hover {{
+    color: {t["accent"]};
+}}
+"""
+
+
+def setup_link_color(theme: str) -> str:
+    """Color de los enlaces del asistente para el tema indicado."""
+    return _theme_tokens(theme)["accent"]

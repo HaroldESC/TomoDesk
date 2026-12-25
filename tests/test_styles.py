@@ -280,9 +280,35 @@ class TestComponentSheets:
             s.bubble_style_recipe,
             s.bubble_input_palette,
             s.sprite_preview_qss,
+            s.setup_card_qss,
+            s.setup_link_color,
         ):
             source = inspect.getsource(builder)
             assert _HEX_LITERAL.search(source) is None, builder.__name__
+
+    def test_setup_card_qss_theme_and_selection(self):
+        light = s.setup_card_qss("light")
+        dark = s.setup_card_qss("dark")
+        assert "QFrame#setupCard" in light
+        assert '[selected="true"]' in light
+        assert f"border: 1.5px solid {s.ACCENT}" in light
+        assert s.BG_SURFACE in light
+        assert s.BG_WINDOW in light
+        assert s.TEXT_DESCRIPTION in light
+        assert f"border: 1.5px solid {s.ACCENT_DK}" in dark
+        assert s.BG_HOVER_DK in dark
+        assert s.BG_SURFACE_DK not in dark
+        assert s.TEXT_DESCRIPTION_DK in dark
+        assert s.setup_link_color("light") == s.ACCENT
+        assert s.setup_link_color("dark") == s.ACCENT_DK
+
+    def test_dialog_primary_button_beats_dialog_child_background(self):
+        """La regla QDialog > QWidget no debe tapar el botón primario."""
+        for qss in (s.DIALOG_STYLE, s.DIALOG_STYLE_DARK):
+            assert "QDialog > QPushButton" in qss
+            assert qss.index("QDialog > QWidget") < qss.index(
+                "QDialog > QPushButton"
+            )
 
 
 class TestNoHexOutsideStyles:

@@ -274,14 +274,20 @@ def test_locale_files_have_no_mojibake_or_lost_accents():
     es = flatten_values(
         json.loads((LOCALES_DIR / "es.json").read_text(encoding="utf-8"))
     )
-    assert es["setup.one_step_body"].startswith("Elige cómo usará")
+    assert es["setup.one_step_body"].startswith("Elige cómo usar la IA en TomoDesk")
+    assert es["setup.mode_local_desc"].startswith("Ejecuta modelos en tu equipo")
+    assert "licencia de la comunidad Llama" in es["setup.local_license_note"]
+    assert es["setup.license_link"] == "Ver licencia"
+    assert es["dialogs.settings.advanced_options"] == "Opciones avanzadas"
     assert es["providers.validation.ok"].startswith("Conexión")
     assert es["providers.validation.auth_failed"].startswith("Falló")
+    assert "·" in es["setup.local_model_summary"]
     assert "·" in es["status.provider_indicator"]
     assert "·" in es["dialogs.settings.active_provider"]
     en = flatten_values(
         json.loads((LOCALES_DIR / "en.json").read_text(encoding="utf-8"))
     )
+    assert "·" in en["setup.local_model_summary"]
     assert "·" in en["status.provider_indicator"]
     assert "·" in en["dialogs.settings.active_provider"]
 

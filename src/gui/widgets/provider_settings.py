@@ -13,7 +13,7 @@ from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout,
     QLabel, QLineEdit, QProgressBar, QPushButton, QSpinBox,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from src.config.config import validate_llm_endpoint
@@ -161,6 +161,7 @@ class ProviderSettingsWidget(QWidget):
         show_temperature: bool = True,
         show_active_info: bool = True,
         show_validation: bool = True,
+        collapse_advanced: bool = False,
         parent=None,
     ):
         super().__init__(parent)
@@ -181,6 +182,7 @@ class ProviderSettingsWidget(QWidget):
         self._allowed = tuple(allowed_providers or PROVIDER_ORDER)
         self._show_active_info = show_active_info
         self._show_validation = show_validation
+        self._collapse_advanced = collapse_advanced
         self._drafts: dict[str, dict] = {}
         self._discovered: dict[str, list[str]] = {}
         self._active_provider = PROVIDER_OLLAMA
@@ -363,6 +365,27 @@ class ProviderSettingsWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
+        self._advanced_toggle = None
+        self._advanced_container = None
+        advanced_layout = None
+        if self._collapse_advanced:
+            self._advanced_container = QWidget()
+            advanced_layout = QVBoxLayout(self._advanced_container)
+            advanced_layout.setContentsMargins(0, 0, 0, 0)
+            advanced_layout.setSpacing(8)
+            self._advanced_container.setVisible(False)
+            self._advanced_toggle = QToolButton()
+            self._advanced_toggle.setObjectName("advancedToggle")
+            self._advanced_toggle.setCheckable(True)
+            self._advanced_toggle.setAutoRaise(True)
+            self._advanced_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            self._advanced_toggle.setArrowType(Qt.RightArrow)
+            self._advanced_toggle.setText(
+                self._t("dialogs.settings.advanced_options", "Advanced options")
+            )
+            self._advanced_toggle.toggled.connect(self._on_advanced_toggled)
+        advanced_target = advanced_layout if advanced_layout is not None else layout
+
         self.endpoint_edit = QLineEdit()
         self.endpoint_edit.setToolTip(
             self._t("dialogs.settings.tip_llm_endpoint", "Address of the AI service")
@@ -426,7 +449,7 @@ class ProviderSettingsWidget(QWidget):
             )
         )
         self._ollama_ctx_row = self._row(
-            layout,
+            advanced_target,
             "dialogs.settings.ollama_ctx",
             "Context window:",
             self.ollama_ctx_spin,
@@ -440,13 +463,22 @@ class ProviderSettingsWidget(QWidget):
             self._t("dialogs.settings.tip_llm_timeout", "Request timeout")
         )
         self._timeout_row = self._row(
-            layout,
+            advanced_target,
             "dialogs.settings.llm_timeout",
             "Timeout:",
             self.timeout_spin,
             aliases=("timeout", "segundos"),
         )
+        if self._advanced_toggle is not None:
+            layout.addWidget(self._advanced_toggle, 0, Qt.AlignLeft)
+            layout.addWidget(self._advanced_container)
         return page
+
+    def _on_advanced_toggled(self, checked: bool) -> None:
+        if self._advanced_container is None or self._advanced_toggle is None:
+            return
+        self._advanced_toggle.setArrowType(Qt.DownArrow if checked else Qt.RightArrow)
+        self._advanced_container.setVisible(checked)
 
     def _build_llama_page(self) -> QWidget:
         page = QWidget()
