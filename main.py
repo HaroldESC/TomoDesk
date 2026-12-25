@@ -86,6 +86,7 @@ def _initialize(config):
     global _db_manager
     paths.ensure_user_dirs()
     from src.memory.memory import MemoryManager
+    from src.core.profiles import ProfileManager
     from src.core.state import StateManager
     from src.llm.proactive_policy import ProactivePolicy
     from src.personality.comment_loader import CommentLoader
@@ -108,10 +109,22 @@ def _initialize(config):
     atexit.register(_close_db)
     chroma_manager = fut_chroma.result()
 
+    profile_store = ProfileManager(db_manager)
+    try:
+        active_user_id = profile_store.get_active_user_id()
+    except Exception:
+        logger.exception("Could not resolve active profile; using default")
+        active_user_id = "default"
+
     memory_manager = MemoryManager(db_manager, chroma_manager, config)
+    if hasattr(memory_manager, "set_user"):
+        memory_manager.set_user(active_user_id)
 
     state_manager = StateManager(config)
     state_manager.load_from_preferences(memory_manager)
+    if hasattr(state_manager, "bind_persistence"):
+        state_manager.bind_persistence(memory_manager)
+    profile_manager = ProfileManager(db_manager, memory_manager, state_manager)
 
     pack_manager = fut_pack.result()
     proactive_policy = ProactivePolicy(config)
@@ -138,15 +151,9 @@ def _initialize(config):
 
     context_builder = ContextBuilder(config, memory_manager, event_monitor=event_monitor)
 
-    proactive_engine = ProactiveEngine(
-        comment_loader, proactive_policy, memory_manager, config,
-        pack_manager=pack_manager,
-    )
-    event_monitor.set_trigger_callback(proactive_engine.handle_trigger)
-
     prompt_builder = PromptBuilder(
         config, context_builder, memory_manager, i18n=i18n,
-        provider_runtime=provider_runtime,
+        provider_runtime=provider_runtime, profile_manager=profile_manager,
     )
 
     episodic_summarizer = EpisodicSummarizer(memory_manager, provider, config)
@@ -155,10 +162,18 @@ def _initialize(config):
         state_manager=state_manager, episodic_summarizer=episodic_summarizer,
     )
 
+    proactive_engine = ProactiveEngine(
+        comment_loader, proactive_policy, memory_manager, config,
+        pack_manager=pack_manager, prompt_builder=prompt_builder,
+        provider=provider, state_manager=state_manager,
+    )
+    event_monitor.set_trigger_callback(proactive_engine.handle_trigger)
+
     deps = {
         "config": config,
         "memory_manager": memory_manager,
         "state_manager": state_manager,
+        "profile_manager": profile_manager,
         "event_monitor": event_monitor,
         "reminder_checker": reminder_checker,
         "context_builder": context_builder,
@@ -191,9 +206,9 @@ def _start_background_monitors(deps: dict) -> None:
 
 
 _REQUIRED_RUN_KEYS: set = {
-    "config", "memory_manager", "state_manager", "event_monitor",
-    "reminder_checker", "context_builder", "proactive_engine", "engine",
-    "provider_runtime", "i18n",
+    "config", "memory_manager", "state_manager", "profile_manager",
+    "event_monitor", "reminder_checker", "context_builder",
+    "proactive_engine", "engine", "provider_runtime", "i18n",
 }
 
 

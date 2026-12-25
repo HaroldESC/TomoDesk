@@ -25,6 +25,7 @@ _NESTED_DEFAULTS: dict[str, dict] = {
     },
     "memory": {
         "chroma_persist_path": "./chroma_db",
+        "context_rules_enabled": True,
         "embedding_model": "all-MiniLM-L6-v2",
         "max_short_term_messages": 20,
     },

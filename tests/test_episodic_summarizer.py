@@ -157,3 +157,17 @@ def test_summarize_on_session_end():
     results = summarizer.summarize_on_session_end()
     assert len(results) == 1
     assert results[0]["stored"] is True
+
+
+def test_parse_summarization_response_kind_and_defaults():
+    config = {"memory": {"episodic_message_threshold": 15, "episodic_auto_threshold": 0.6}}
+    summarizer = EpisodicSummarizer(MockMemoryManager(), None, config)
+
+    response = json.dumps([
+        {"summary": "Meta", "importance_score": 0.9, "kind": "goal"},
+        {"summary": "Preferencia", "importance_score": 0.5, "kind": "preference"},
+        {"summary": "Sin tipo", "importance_score": 0.5},
+        {"summary": "Tipo raro", "importance_score": 0.5, "kind": "unknown"},
+    ])
+    results = summarizer._parse_summarization_response(response)
+    assert [r["kind"] for r in results] == ["goal", "preference", "event", "event"]

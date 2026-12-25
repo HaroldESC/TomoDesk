@@ -16,6 +16,7 @@ from src.gui.styles import icons
 from src.gui.widgets.chat_widget import ChatWidget
 from src.gui.windows.memories_dialog import MemoriesDialog
 from src.gui.windows.notes_dialog import NotesDialog
+from src.gui.windows.profiles_dialog import ProfilesDialog
 from src.gui.windows.reminders_dialog import RemindersDialog
 from src.gui.windows.settings_dialog import SettingsDialog
 from src.gui.styles.styles import get_style_set
@@ -50,10 +51,12 @@ class MainWindow(QMainWindow):
         i18n=None,
         overlay=None,
         provider_runtime=None,
+        profile_manager=None,
     ):
         super().__init__()
         self.config = config
         self.memory_manager = memory_manager
+        self.profile_manager = profile_manager
         self.event_monitor = event_monitor
         self.context_builder = context_builder
         self.proactive_engine = proactive_engine
@@ -135,6 +138,11 @@ class MainWindow(QMainWindow):
         self._episodic_action.setShortcut("Ctrl+E")
         self._episodic_action.triggered.connect(self._open_memories)
         self._conv_menu.addAction(self._episodic_action)
+
+        # ── Profile (top-level action) ──
+        self._profile_action = QAction(self.i18n.t("menu.profile"), self)
+        self._profile_action.triggered.connect(self._open_profiles)
+        menubar.addAction(self._profile_action)
 
         # ── Settings (top-level action) ──
         self._settings_action = QAction(self.i18n.t("menu.settings"), self)
@@ -366,12 +374,27 @@ class MainWindow(QMainWindow):
         # espacio inicial que desalinee la barra.
         icon_prefix = icons.status_icon(status_key) if self._status_icons_enabled else ""
         self.mood_label.setText(f"{icon_prefix} {msg}" if icon_prefix else msg)
-        self.mood_label.setToolTip(
-            "\n".join(
-                self.i18n.t(f"status.mood_{key}", value=state[key])
-                for key in ("happiness", "energy", "curiosity", "closeness", "connection")
-            )
-        )
+        tooltip_lines = [
+            self.i18n.t(f"status.mood_{key}", value=state[key])
+            for key in ("happiness", "energy", "curiosity", "closeness", "connection")
+        ]
+        if self.profile_manager is not None:
+            try:
+                profile = self.profile_manager.get_profile(
+                    self.profile_manager.get_active_user_id()
+                ) or {}
+                profile_name = (
+                    profile.get("preferred_name")
+                    or profile.get("display_name")
+                    or ""
+                ).strip()
+                if profile_name:
+                    tooltip_lines.append(
+                        self.i18n.t("status.active_profile", name=profile_name)
+                    )
+            except Exception:
+                pass
+        self.mood_label.setToolTip("\n".join(tooltip_lines))
         self._update_provider_status()
 
         if self.proactive_engine:
@@ -520,6 +543,29 @@ class MainWindow(QMainWindow):
         dialog = MemoriesDialog(self.memory_manager, self, self.i18n, styles=self._styles)
         dialog.exec()
 
+    def _open_profiles(self):
+        if self.profile_manager is None:
+            return
+        if self._chat_poller is not None:
+            self.add_system_message(self.i18n.t("dialogs.profiles.wait_for_reply"))
+            return
+        dialog = ProfilesDialog(
+            self.profile_manager, self, self.i18n, styles=self._styles
+        )
+        dialog.exec()
+        if dialog.switched:
+            self.chat.clear()
+            profile = self.profile_manager.get_profile(
+                self.profile_manager.get_active_user_id()
+            ) or {}
+            self.add_system_message(
+                self.i18n.t(
+                    "dialogs.profiles.switched",
+                    name=profile.get("display_name", "User"),
+                )
+            )
+            self._update_status_message()
+
     def _open_settings(self):
         if hasattr(self, '_settings_dialog') and self._settings_dialog and self._settings_dialog.isVisible():
             self._settings_dialog.raise_()
@@ -528,7 +574,8 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self.config, self.proactive_engine, self, self.i18n,
                                 styles=self._styles,
                                 context_manager=self.overlay.context_manager if self.overlay else None,
-                                provider_runtime=self.provider_runtime)
+                                provider_runtime=self.provider_runtime,
+                                memory_manager=self.memory_manager)
         dialog.sprite_changed.connect(self.reload_sprite)
         dialog.language_changed.connect(self._apply_language)
         dialog.character_changed.connect(self._apply_character_name)
@@ -658,6 +705,7 @@ class MainWindow(QMainWindow):
         self._notes_action.setText(self.i18n.t("menu.conversation.notes"))
         self._reminders_action.setText(self.i18n.t("menu.conversation.reminders"))
         self._episodic_action.setText(self.i18n.t("menu.conversation.episodic"))
+        self._profile_action.setText(self.i18n.t("menu.profile"))
         self._settings_action.setText(self.i18n.t("menu.settings"))
         self._help_menu.setTitle(self.i18n.t("menu.help.title"))
         self._guide_action.setText(self.i18n.t("menu.help.guide"))

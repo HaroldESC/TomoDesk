@@ -135,11 +135,12 @@ class SettingsDialog(QDialog):
     provider_changed = Signal(object)
 
     def __init__(self, config, proactive_engine=None, parent=None, i18n=None, styles=None,
-                 context_manager=None, provider_runtime=None):
+                 context_manager=None, provider_runtime=None, memory_manager=None):
         super().__init__(parent)
         self.config = config
         self.proactive_engine = proactive_engine
         self.provider_runtime = provider_runtime
+        self.memory_manager = memory_manager
         self.i18n = i18n
         if styles is None:
             styles = get_style_set("light")
@@ -707,6 +708,19 @@ class SettingsDialog(QDialog):
         self._build_memory_episodic(mel)
         layout.addWidget(me)
 
+        mr = QGroupBox(self.i18n.t("dialogs.settings.memory_context_rules"))
+        mr.setProperty(
+            "_search_text",
+            _search_text(
+                self.i18n.t("dialogs.settings.memory_context_rules"),
+                ("reglas", "rules", "contexto", "context"),
+            ),
+        )
+        mrl = QVBoxLayout(mr)
+        mrl.setContentsMargins(12, 8, 12, 8)
+        self._build_memory_rules(mrl)
+        layout.addWidget(mr)
+
         layout.addStretch()
 
     def _build_mind_llm(self, layout):
@@ -833,6 +847,38 @@ class SettingsDialog(QDialog):
     def _build_memory_general(self, layout):
         mem = self.config.get("memory", {})
 
+        self.mem_short_term_enabled = QCheckBox(
+            self.i18n.t("dialogs.settings.memory_short_term_enabled")
+        )
+        self.mem_short_term_enabled.setChecked(
+            bool(mem.get("short_term_enabled", True))
+        )
+        layout.addWidget(self.mem_short_term_enabled)
+
+        self.mem_medium_term_enabled = QCheckBox(
+            self.i18n.t("dialogs.settings.memory_medium_term_enabled")
+        )
+        self.mem_medium_term_enabled.setChecked(
+            bool(mem.get("medium_term_enabled", True))
+        )
+        layout.addWidget(self.mem_medium_term_enabled)
+
+        self.mem_long_term_enabled = QCheckBox(
+            self.i18n.t("dialogs.settings.memory_long_term_enabled")
+        )
+        self.mem_long_term_enabled.setChecked(
+            bool(mem.get("long_term_enabled", True))
+        )
+        layout.addWidget(self.mem_long_term_enabled)
+
+        self.mem_context_rules_enabled = QCheckBox(
+            self.i18n.t("dialogs.settings.memory_context_rules_enabled")
+        )
+        self.mem_context_rules_enabled.setChecked(
+            bool(mem.get("context_rules_enabled", True))
+        )
+        layout.addWidget(self.mem_context_rules_enabled)
+
         self.mem_short_term = QSpinBox()
         self.mem_short_term.setRange(1, 100)
         self.mem_short_term.setValue(mem.get("max_short_term_messages", 20))
@@ -919,6 +965,132 @@ class SettingsDialog(QDialog):
         self.mem_auto_summary = QCheckBox(self.i18n.t("dialogs.settings.episodic_auto_summary"))
         self.mem_auto_summary.setChecked(mem.get("auto_session_summary", False))
         layout.addWidget(self.mem_auto_summary)
+
+    def _build_memory_rules(self, layout):
+        self.rules_list = QListWidget()
+        self.rules_list.setMinimumHeight(90)
+        self.rules_list.currentItemChanged.connect(self._on_rule_selected)
+        layout.addWidget(self.rules_list)
+
+        trigger_row = QHBoxLayout()
+        self.rule_trigger = QLineEdit()
+        self.rule_trigger.setPlaceholderText(
+            self.i18n.t("dialogs.settings.rule_trigger_placeholder")
+        )
+        trigger_row.addWidget(QLabel(self.i18n.t("dialogs.settings.rule_trigger")))
+        trigger_row.addWidget(self.rule_trigger, stretch=1)
+        layout.addLayout(trigger_row)
+
+        app_row = QHBoxLayout()
+        self.rule_app = QLineEdit()
+        self.rule_app.setPlaceholderText(
+            self.i18n.t("dialogs.settings.rule_app_placeholder")
+        )
+        app_row.addWidget(QLabel(self.i18n.t("dialogs.settings.rule_app")))
+        app_row.addWidget(self.rule_app, stretch=1)
+        layout.addLayout(app_row)
+
+        self.rule_active = QCheckBox(self.i18n.t("dialogs.settings.rule_active"))
+        self.rule_active.setChecked(True)
+        layout.addWidget(self.rule_active)
+
+        buttons = QHBoxLayout()
+        self.rule_save_btn = QPushButton(self.i18n.t("dialogs.settings.rule_save"))
+        self.rule_save_btn.clicked.connect(self._save_context_rule)
+        buttons.addWidget(self.rule_save_btn)
+        self.rule_delete_btn = QPushButton(self.i18n.t("dialogs.settings.rule_delete"))
+        self.rule_delete_btn.setObjectName("flat")
+        self.rule_delete_btn.clicked.connect(self._delete_context_rule)
+        buttons.addWidget(self.rule_delete_btn)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+
+        self._rules_editing_id = None
+        if self.memory_manager is None:
+            self.rules_list.setEnabled(False)
+            self.rule_trigger.setEnabled(False)
+            self.rule_app.setEnabled(False)
+            self.rule_active.setEnabled(False)
+            self.rule_save_btn.setEnabled(False)
+            self.rule_delete_btn.setEnabled(False)
+        else:
+            self._refresh_context_rules()
+
+    def _refresh_context_rules(self):
+        self.rules_list.clear()
+        if self.memory_manager is None:
+            return
+        getter = getattr(self.memory_manager, "get_context_rules", None)
+        if not callable(getter):
+            return
+        try:
+            rules = getter(include_inactive=True) or []
+        except Exception:
+            logger.exception("No se pudieron cargar las reglas de contexto")
+            return
+        for rule in rules:
+            meta = rule.get("metadata", {}) or {}
+            text = rule.get("document") or meta.get("trigger") or ""
+            inactive = "" if meta.get("active", True) else " [off]"
+            app = f" ({meta.get('app')})" if meta.get("app") else ""
+            item = QListWidgetItem(f"{text}{app}{inactive}")
+            item.setData(Qt.ItemDataRole.UserRole, rule.get("id"))
+            item.setData(Qt.ItemDataRole.UserRole + 1, rule)
+            self.rules_list.addItem(item)
+
+    def _on_rule_selected(self, current, previous=None):
+        if current is None:
+            self._rules_editing_id = None
+            self.rule_delete_btn.setEnabled(False)
+            return
+        rule = current.data(Qt.ItemDataRole.UserRole + 1) or {}
+        meta = rule.get("metadata", {}) or {}
+        self._rules_editing_id = current.data(Qt.ItemDataRole.UserRole)
+        self.rule_trigger.setText(rule.get("document") or meta.get("trigger", ""))
+        self.rule_app.setText(meta.get("app", ""))
+        self.rule_active.setChecked(bool(meta.get("active", True)))
+        self.rule_delete_btn.setEnabled(True)
+
+    def _save_context_rule(self):
+        if self.memory_manager is None:
+            return
+        text = self.rule_trigger.text().strip()
+        if not text:
+            return
+        app = self.rule_app.text().strip() or None
+        active = self.rule_active.isChecked()
+        try:
+            if self._rules_editing_id:
+                self.memory_manager.update_context_rule(
+                    self._rules_editing_id, text, app=app, document=text,
+                    active=active,
+                )
+            else:
+                self.memory_manager.add_context_rule(
+                    text, app=app, document=text, active=active
+                )
+        except Exception:
+            logger.exception("No se pudo guardar la regla de contexto")
+            return
+        self._rules_editing_id = None
+        self.rule_trigger.clear()
+        self.rule_app.clear()
+        self.rule_active.setChecked(True)
+        self._refresh_context_rules()
+
+    def _delete_context_rule(self):
+        if self.memory_manager is None or not self._rules_editing_id:
+            return
+        try:
+            self.memory_manager.delete_context_rule(self._rules_editing_id)
+        except Exception:
+            logger.exception("No se pudo borrar la regla de contexto")
+            return
+        self._rules_editing_id = None
+        self.rule_trigger.clear()
+        self.rule_app.clear()
+        self._refresh_context_rules()
+        self.rule_delete_btn.setEnabled(False)
 
     # ── 4. Comportamiento ────────────────────────────────────────────────────
 
@@ -1880,6 +2052,10 @@ class SettingsDialog(QDialog):
             del llm["api_key"]
 
         mem = self.config.setdefault("memory", {})
+        mem["short_term_enabled"] = self.mem_short_term_enabled.isChecked()
+        mem["medium_term_enabled"] = self.mem_medium_term_enabled.isChecked()
+        mem["long_term_enabled"] = self.mem_long_term_enabled.isChecked()
+        mem["context_rules_enabled"] = self.mem_context_rules_enabled.isChecked()
         mem["max_short_term_messages"] = self.mem_short_term.value()
         mem["include_notes"] = self.mem_include_notes.isChecked()
         mem["chroma_persist_path"] = self.mem_chroma_path.text()

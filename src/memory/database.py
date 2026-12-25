@@ -8,6 +8,8 @@ from src.config.secure_files import secure_file
 logger = logging.getLogger(__name__)
 
 _CREATE_TABLES_SQL = [
+    # Preferencias globales de la instalación (UI, ventana, hints). No es el
+    # perfil de usuario: eso vive en ``profiles``/``user_preferences``.
     """
     CREATE TABLE IF NOT EXISTS user_profile (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -19,6 +21,7 @@ _CREATE_TABLES_SQL = [
     """
     CREATE TABLE IF NOT EXISTS notes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL DEFAULT 'default',
         title TEXT NOT NULL,
         content TEXT,
         tags TEXT,
@@ -29,6 +32,7 @@ _CREATE_TABLES_SQL = [
     """
     CREATE TABLE IF NOT EXISTS reminders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL DEFAULT 'default',
         message TEXT NOT NULL,
         trigger_time TIMESTAMP NOT NULL,
         recurring TEXT DEFAULT NULL,
@@ -40,6 +44,7 @@ _CREATE_TABLES_SQL = [
     CREATE TABLE IF NOT EXISTS interaction_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        user_id TEXT NOT NULL DEFAULT 'default',
         event_type TEXT NOT NULL,
         data_json TEXT
     )
@@ -48,13 +53,50 @@ _CREATE_TABLES_SQL = [
     CREATE TABLE IF NOT EXISTS episodic_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        user_id TEXT NOT NULL DEFAULT 'default',
         summary TEXT NOT NULL,
         importance_score REAL DEFAULT 0.5,
         source TEXT DEFAULT 'manual',
-        chroma_id TEXT
+        chroma_id TEXT,
+        kind TEXT NOT NULL DEFAULT 'event'
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        preferred_name TEXT DEFAULT '',
+        language TEXT DEFAULT 'es',
+        response_style TEXT DEFAULT 'balanced',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_preferences (
+        user_id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_state (
+        user_id TEXT PRIMARY KEY,
+        happiness REAL,
+        energy REAL,
+        curiosity REAL,
+        closeness REAL,
+        connection REAL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """,
 ]
+
+#: Columnas añadidas después de la v1.10 y que hay que migrar en bases vivas.
+_USER_SCOPED_TABLES = ("notes", "reminders", "interaction_log", "episodic_log")
 
 _DEFAULT_PROFILE_KEYS = [
     ("name", "User"),
@@ -91,6 +133,13 @@ class DatabaseManager:
                     (key, value),
                 )
 
+            self._conn.execute(
+                "INSERT OR IGNORE INTO profiles (id, display_name, preferred_name, language) "
+                "VALUES ('default', 'User', '', 'es')"
+            )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO user_profile (key, value) VALUES ('active_user_id', 'default')"
+            )
             self._conn.commit()
 
     def execute(self, sql: str, params=()) -> sqlite3.Cursor:
@@ -108,10 +157,28 @@ class DatabaseManager:
             self._conn.commit()
 
     def _migrate(self) -> None:
-        try:
-            self._conn.execute("ALTER TABLE episodic_log ADD COLUMN chroma_id TEXT")
-        except sqlite3.OperationalError:
-            pass
+        """Migraciones idempotentes de bases anteriores a perfiles.
+
+        Las filas antiguas no tenían dueño: se asignan al perfil ``default``
+        para que sigan visibles tras actualizar. ``PRAGMA table_info`` evita
+        depender del texto del error de SQLite.
+        """
+        self._add_column_if_missing("episodic_log", "chroma_id", "TEXT")
+        self._add_column_if_missing("episodic_log", "kind", "TEXT NOT NULL DEFAULT 'event'")
+        for table in _USER_SCOPED_TABLES:
+            self._add_column_if_missing(
+                table, "user_id", "TEXT NOT NULL DEFAULT 'default'"
+            )
+            self._conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{table}_user_id ON {table}(user_id)"
+            )
+
+    def _add_column_if_missing(self, table: str, column: str, definition: str) -> None:
+        columns = {
+            row[1] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in columns:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def vacuum(self) -> None:
         """Rebuild the database file to reclaim space from deleted rows.

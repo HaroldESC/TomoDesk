@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-25
+
+### Added
+
+- Local switchable user profiles stored in SQLite (`profiles`,
+  `user_preferences`, `user_state`). Each profile has isolated notes,
+  reminders, interaction logs, episodic memories, long-term memories, context
+  rules and a full emotional state. Existing data migrates to the `default`
+  profile on startup; no authentication, encryption or cloud sync is added.
+- Full emotional state persistence (all five variables) with throttled
+  autosave and explicit save on shutdown/profile switch. Restoring a profile
+  does not apply decay for the time the app was closed; legacy `closeness`
+  remains a migration fallback.
+- Profile menu and `ProfilesDialog` with identity fields (display name,
+  preferred name, conversation language, response style), relationship
+  summary, editing, safe switching and deletion of inactive profiles.
+- Memory policy controls in Settings → Mind: short/medium/long-term memory and
+  context-rule toggles plus a per-profile context-rule editor. Context rules
+  are filtered by active window app and injected into the prompt context;
+  `memory.context_rules_enabled` disables them.
+- Deterministic episodic recall ranking combining semantic similarity,
+  importance and recency, with deduplication and stable tie-breaking.
+  Proactive comments use an asynchronous, single-flight LLM path grounded in
+  recalled memories when available, falling back to the existing canned
+  phrase on failure or when no relevant memory exists. Results are discarded
+  if the profile changes or proactive comments are disabled meanwhile.
+- Optional session-end episodic summaries (`memory.auto_session_summary`),
+  typed episodic entries (`event` / `goal` / `preference` / `milestone`) and
+  per-profile summary storage.
+
 ## [1.10.0] - 2026-12-22
 
 ### Added

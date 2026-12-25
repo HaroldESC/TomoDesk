@@ -15,12 +15,14 @@ class PromptBuilder:
         memory_manager,
         i18n=None,
         provider_runtime=None,
+        profile_manager=None,
     ):
         self._config = config
         self._context_builder = context_builder
         self._memory_manager = memory_manager
         self._i18n = i18n
         self._provider_runtime = provider_runtime
+        self._profile_manager = profile_manager
 
     def build_messages(
         self,
@@ -33,13 +35,15 @@ class PromptBuilder:
 
         context = self._context_builder.build_context()
         system_content = (self._build_system_prompt(emotional_state, state_manager)
-                          + "\n\n" + context)
+                          + "\n\n" + context + self._profile_block())
 
         if include_memories:
             memory_config = self._config.get("memory", {})
             if memory_config.get("long_term_enabled", True):
                 episodic = self._memory_manager.query_episodic(user_input, n=3)
-                relevant_episodic = [m for m in episodic if m.get("distance", 0) < 1.5]
+                relevant_episodic = [
+                    m for m in episodic if self._within_distance(m)
+                ]
                 if relevant_episodic:
                     relevant_text = "\n".join([
                         f"- [{m.get('metadata', {}).get('timestamp', 'Unknown')}] {m.get('document', '')}"
@@ -48,7 +52,7 @@ class PromptBuilder:
                     system_content += f"\n\n[Important Memories]\n{relevant_text}"
 
                 long_term = self._memory_manager.query_memories(user_input, n=3)
-                relevant_lt = [m for m in long_term if m.get("distance", 0) < 1.5]
+                relevant_lt = [m for m in long_term if self._within_distance(m)]
                 if relevant_lt:
                     lt_text = "\n".join([
                         f"- {m.get('document', '')}" for m in relevant_lt
@@ -82,13 +86,35 @@ class PromptBuilder:
         return messages
 
     def build_proactive_prompt(
-        self, trigger_description: str, emotional_state: Dict = None, state_manager=None
+        self,
+        trigger_description: str,
+        emotional_state: Dict = None,
+        state_manager=None,
+        recalled_memories: List[Dict] = None,
     ) -> List[Dict[str, str]]:
         messages = []
 
         context = self._context_builder.build_context()
         system_content = (self._build_system_prompt(emotional_state, state_manager)
-                          + "\n\n" + context)
+                          + "\n\n" + context + self._profile_block())
+
+        memories = recalled_memories or []
+        if memories:
+            lines = [
+                f"- [{m.get('metadata', {}).get('timestamp', 'Unknown')}] "
+                f"{m.get('document', '')}"
+                for m in memories
+                if m.get("document")
+            ]
+            if lines:
+                system_content += (
+                    "\n\n[Recalled Memories]\n"
+                    + "\n".join(lines)
+                    + "\nUse a recalled memory only when it is genuinely relevant "
+                      "to the current situation. Do not force a mention, do not "
+                      "reveal private details unnecessarily, and never invent "
+                      "a memory that is not listed."
+                )
 
         messages.append({"role": "system", "content": system_content})
 
@@ -104,6 +130,34 @@ class PromptBuilder:
 
         self._log_prompt(messages, "proactive")
         return messages
+
+    @staticmethod
+    def _within_distance(memory: Dict, threshold: float = 1.5) -> bool:
+        distance = memory.get("distance", 0)
+        return distance is None or distance < threshold
+
+    def _profile_block(self) -> str:
+        if self._profile_manager is None:
+            return ""
+        try:
+            profile = self._profile_manager.get_profile(
+                self._profile_manager.get_active_user_id()
+            )
+        except Exception:
+            return ""
+        if not profile:
+            return ""
+        name = (profile.get("preferred_name") or profile.get("display_name") or "").strip()
+        if not name:
+            return ""
+        lines = [
+            "",
+            "[User profile]",
+            f"Call the user: {name}",
+            f"Conversation language: {profile.get('language') or 'es'}",
+            f"Preferred response style: {profile.get('response_style') or 'balanced'}",
+        ]
+        return "\n".join(lines)
 
     def _provider_info(self):
         if self._provider_runtime is not None:

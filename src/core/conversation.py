@@ -40,16 +40,27 @@ class ConversationEngine:
     def _trigger_episodic_check(self) -> None:
         if self.episodic_summarizer and self.episodic_summarizer.should_check():
             logger.info("Triggering episodic summarization check...")
+            user_id = getattr(self._memory_manager, "user_id", None)
+            threshold = getattr(self.episodic_summarizer, "message_threshold", 15)
+            messages = self._memory_manager.get_recent_messages(n=threshold * 2)
             threading.Thread(
                 target=self.episodic_summarizer.summarize_conversation,
+                kwargs={"user_id": user_id, "messages": messages},
                 daemon=True,
             ).start()
 
+    def _same_user(self, user_id) -> bool:
+        return getattr(self._memory_manager, "user_id", None) == user_id
+
     def chat(self, user_input: str, emotional_state: Dict = None) -> str:
+        user_id = getattr(self._memory_manager, "user_id", None)
         emotional_state = self._update_emotional_state(user_input) or emotional_state
         messages = self._prompt_builder.build_messages(user_input, emotional_state, state_manager=self.state_manager)
 
         response = self._provider.generate(messages)
+        if not self._same_user(user_id):
+            logger.info("Discarding chat turn: active profile changed")
+            return response
         self._memory_manager.add_message("user", user_input)
         self._memory_manager.add_message("assistant", response)
 
@@ -66,6 +77,7 @@ class ConversationEngine:
     def chat_stream(
         self, user_input: str, emotional_state: Dict = None
     ) -> Generator[str, None, None]:
+        user_id = getattr(self._memory_manager, "user_id", None)
         emotional_state = self._update_emotional_state(user_input) or emotional_state
         messages = self._prompt_builder.build_messages(user_input, emotional_state, state_manager=self.state_manager)
         self._memory_manager.add_message("user", user_input)
@@ -75,6 +87,9 @@ class ConversationEngine:
             full_response += token
             yield token
 
+        if not self._same_user(user_id):
+            logger.info("Discarding streamed chat turn: active profile changed")
+            return
         self._memory_manager.add_message("assistant", full_response)
 
         suggestion = suggest_memory_from_conversation(self._memory_manager, message_count_threshold=15)
@@ -87,8 +102,11 @@ class ConversationEngine:
         self._trigger_episodic_check()
 
     def summarize_session(self) -> List[Dict]:
+        if not self._config.get("memory", {}).get("auto_session_summary", False):
+            return []
         if self.episodic_summarizer:
-            return self.episodic_summarizer.summarize_on_session_end()
+            user_id = getattr(self._memory_manager, "user_id", None)
+            return self.episodic_summarizer.summarize_on_session_end(user_id=user_id)
         return []
 
     def check_availability(self) -> bool:

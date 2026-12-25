@@ -45,7 +45,37 @@ class ContextBuilder:
             f"System: CPU {cpu_percent}%, RAM {ram_percent}%",
             "Rules:",
         ])
+        lines.extend(self._context_rule_lines(monitoring_enabled, active_window))
         return "\n".join(lines)
+
+    def _context_rule_lines(self, monitoring_enabled: bool, active_window: str) -> list[str]:
+        memory_config = self._config.get("memory", {})
+        if not memory_config.get("context_rules_enabled", True):
+            return []
+        try:
+            rules = self._memory_manager.get_context_rules()
+        except Exception:
+            return []
+
+        window_lower = (active_window or "").casefold() if monitoring_enabled else ""
+        matched: list[str] = []
+        for rule in rules or []:
+            meta = rule.get("metadata", {}) if isinstance(rule, dict) else {}
+            app = str(meta.get("app") or "").strip().casefold()
+            if app:
+                if not window_lower or app not in window_lower:
+                    continue
+            text = str(
+                rule.get("document")
+                or meta.get("trigger")
+                or ""
+            ).strip()
+            if not text:
+                continue
+            matched.append(f"- {text[:500]}")
+            if len(matched) >= 5:
+                break
+        return matched
 
     def build_system_message(self, emotional_state: Dict = None, state_manager=None) -> str:
         personality = self._config["personality"]

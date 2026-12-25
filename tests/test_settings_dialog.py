@@ -415,6 +415,7 @@ class TestSettingsSearchByRowLabel:
             "dialogs.settings.memory_general",
             "dialogs.settings.memory_chroma",
             "dialogs.settings.memory_episodic",
+            "dialogs.settings.memory_context_rules reglas rules contexto context",
         ]
 
     def test_query_matching_two_pages_shows_both(self, qtbot, mock_config,
@@ -502,7 +503,7 @@ class TestSettingsSearchByRowLabel:
             if g.property("_search_text") and g.isHidden()
         ]
         assert hidden == []
-        assert len(self._visible_groups(dialog, self.MIND_PAGE)) == 4
+        assert len(self._visible_groups(dialog, self.MIND_PAGE)) == 5
 
 
 #: Control -> etiqueta con la que se construyó su fila (claves del mock i18n).
@@ -1558,3 +1559,100 @@ class TestSettingsSearchTechnicalAliases:
         assert "dialogs.settings.llm_timeout" in label
         assert "timeout" in label
         assert "segundos" in label
+
+class TestMemoryPolicyControls:
+    def test_policy_checkboxes_are_saved_to_config(self, qtbot, mock_config, mock_i18n):
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        dialog.mem_short_term_enabled.setChecked(False)
+        dialog.mem_medium_term_enabled.setChecked(False)
+        dialog.mem_long_term_enabled.setChecked(False)
+        dialog.mem_context_rules_enabled.setChecked(False)
+        dialog._validate_mind = lambda: True
+        dialog.provider_widget.build_llm_config = lambda llm: dict(llm)
+
+        assert dialog._save_mind() is True
+        assert mock_config["memory"]["short_term_enabled"] is False
+        assert mock_config["memory"]["medium_term_enabled"] is False
+        assert mock_config["memory"]["long_term_enabled"] is False
+        assert mock_config["memory"]["context_rules_enabled"] is False
+
+    def test_policy_checkboxes_load_existing_values(
+        self, qtbot, mock_config, mock_i18n
+    ):
+        mock_config["memory"] = {
+            "short_term_enabled": False,
+            "medium_term_enabled": False,
+            "long_term_enabled": False,
+            "context_rules_enabled": False,
+        }
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        assert dialog.mem_short_term_enabled.isChecked() is False
+        assert dialog.mem_medium_term_enabled.isChecked() is False
+        assert dialog.mem_long_term_enabled.isChecked() is False
+        assert dialog.mem_context_rules_enabled.isChecked() is False
+
+
+class TestContextRulesEditor:
+    def _make_rules_dialog(self, qtbot, config, i18n, memory_manager):
+        from src.gui.windows.settings_dialog import SettingsDialog
+
+        dialog = SettingsDialog(
+            config, None, i18n=i18n, memory_manager=memory_manager
+        )
+        qtbot.addWidget(dialog)
+        return dialog
+
+    def test_editor_disabled_without_memory_manager(
+        self, qtbot, mock_config, mock_i18n
+    ):
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        assert dialog.rules_list.isEnabled() is False
+        assert dialog.rule_save_btn.isEnabled() is False
+
+    def test_add_edit_and_delete_rule(
+        self, qtbot, mock_config, mock_i18n, memory_manager
+    ):
+        dialog = self._make_rules_dialog(
+            qtbot, mock_config, mock_i18n, memory_manager
+        )
+
+        dialog.rule_trigger.setText("Responde breve en Code")
+        dialog.rule_app.setText("Code")
+        dialog.rule_active.setChecked(True)
+        dialog._save_context_rule()
+
+        rules = memory_manager.get_context_rules(include_inactive=True)
+        assert len(rules) == 1
+        assert rules[0]["document"] == "Responde breve en Code"
+        assert rules[0]["metadata"]["app"] == "Code"
+        assert dialog.rules_list.count() == 1
+
+        dialog.rules_list.setCurrentRow(0)
+        assert dialog._rules_editing_id == rules[0]["id"]
+        assert dialog.rule_trigger.text() == "Responde breve en Code"
+        assert dialog.rule_app.text() == "Code"
+
+        dialog.rule_trigger.setText("Regla editada")
+        dialog.rule_active.setChecked(False)
+        dialog._save_context_rule()
+        updated = memory_manager.get_context_rules(include_inactive=True)
+        assert len(updated) == 1
+        assert updated[0]["document"] == "Regla editada"
+        assert updated[0]["metadata"]["active"] is False
+        # Desactivada no se entrega al contexto.
+        assert memory_manager.get_context_rules() == []
+
+        dialog.rules_list.setCurrentRow(0)
+        dialog._delete_context_rule()
+        assert memory_manager.get_context_rules(include_inactive=True) == []
+        assert dialog.rules_list.count() == 0
+
+    def test_empty_rule_is_not_saved(
+        self, qtbot, mock_config, mock_i18n, memory_manager
+    ):
+        dialog = self._make_rules_dialog(
+            qtbot, mock_config, mock_i18n, memory_manager
+        )
+        dialog.rule_trigger.setText("   ")
+        dialog._save_context_rule()
+        assert memory_manager.get_context_rules(include_inactive=True) == []

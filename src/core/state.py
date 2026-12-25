@@ -31,17 +31,37 @@ class StateManager:
     }
 
     def __init__(self, config: Dict):
+        self._config = config
+        self._defaults = self._defaults_from_config(config)
+        self._state = dict(self._defaults)
+        self._lock = threading.RLock()
+        self._last_update = time.time()
+        self._persistence = None
+        self._autosave_interval = 30.0
+        self._last_autosave = 0.0
+
+    @staticmethod
+    def _defaults_from_config(config: Dict) -> Dict[str, float]:
         personality = config.get("personality", {})
-        self._state = {
+        return {
             "happiness": personality.get("initial_happiness", 0.5),
             "energy": personality.get("initial_energy", 0.8),
             "curiosity": personality.get("initial_curiosity", 0.6),
             "closeness": personality.get("initial_closeness", 0.1),
             "connection": personality.get("initial_connection", 0.5),
         }
-        self._lock = threading.Lock()
-        self._last_update = time.time()
-        self._config = config
+
+    def reset_to_defaults(self) -> None:
+        """Restaura los valores iniciales (usado al cambiar de perfil)."""
+        with self._lock:
+            self._state = dict(self._defaults)
+            self._last_update = time.time()
+
+    def bind_persistence(self, memory_manager, min_interval: float = 30.0) -> None:
+        """Activa el guardado periódico del estado del perfil activo."""
+        self._persistence = memory_manager
+        self._autosave_interval = max(0.0, float(min_interval))
+        self._last_autosave = time.time()
 
     def get_state(self) -> Dict[str, float]:
         self._apply_decay()
@@ -158,6 +178,21 @@ class StateManager:
             else:
                 raise ValueError(f"Unknown event type for state update: {event_type}")
 
+        self._maybe_autosave()
+
+    def _maybe_autosave(self) -> None:
+        manager = self._persistence
+        if manager is None:
+            return
+        now = time.time()
+        if now - self._last_autosave < self._autosave_interval:
+            return
+        self._last_autosave = now
+        try:
+            self.save_to_preferences(manager)
+        except Exception:
+            logger.exception("No se pudo autoguardar el estado emocional")
+
     def _apply_decay(self) -> None:
         with self._lock:
             now = time.time()
@@ -169,13 +204,32 @@ class StateManager:
                     self._state[var] = max(0.0, self._state[var] - decay)
 
     def save_to_preferences(self, memory_manager) -> None:
+        """Persiste los cinco valores del perfil activo en una sola fila."""
         state = self.get_state()
-        memory_manager.set_preference("closeness", str(state["closeness"]))
-        logger.debug(f"Saved closeness: {state['closeness']:.3f}")
+        memory_manager.save_user_state(state)
+        logger.debug("Saved emotional state: %s", state)
 
     def load_from_preferences(self, memory_manager) -> None:
-        value = memory_manager.get_preference("closeness")
-        if value is not None:
+        """Carga el estado completo; migra ``closeness`` legado si hace falta.
+
+        No aplica decaimiento por el tiempo que la app estuvo cerrada: el
+        reloj de decaimiento se reinicia al cargar.
+        """
+        stored = memory_manager.load_user_state()
+        if stored:
             with self._lock:
-                self._state["closeness"] = float(value)
-            logger.info(f"Loaded closeness: {self._state['closeness']:.3f}")
+                for field in self._state:
+                    if field in stored:
+                        self._state[field] = stored[field]
+                self._last_update = time.time()
+            logger.info("Loaded emotional state for profile")
+            return
+
+        legacy = memory_manager.get_preference("closeness")
+        if legacy is not None:
+            try:
+                with self._lock:
+                    self._state["closeness"] = max(0.0, min(1.0, float(legacy)))
+                logger.info("Migrated legacy closeness value")
+            except (TypeError, ValueError):
+                logger.warning("Ignoring invalid legacy closeness value")

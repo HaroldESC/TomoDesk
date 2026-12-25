@@ -112,3 +112,76 @@ def test_build_context_has_active_window_when_enabled(config, memory_manager):
     builder = ContextBuilder(enabled_config, memory_manager, event_monitor)
     context = builder.build_context()
     assert "Active window: Code" in context
+
+# ── Reglas de contexto y políticas de memoria ──────────────────────────
+
+def _rule_rule(doc_id, text, app="", active=True):
+    return {
+        "id": doc_id,
+        "document": text,
+        "metadata": {"trigger": text, "app": app, "active": active, "user_id": "default"},
+    }
+
+
+def test_context_rules_matching_active_window(config, memory_manager):
+    memory_manager.get_context_rules.return_value = [
+        _rule_rule("r1", "Responde breve en VS Code", app="Visual Studio Code"),
+        _rule_rule("r2", "No usar en navegador", app="Firefox"),
+        _rule_rule("r3", "Tono general cercano", app=""),
+    ]
+    event_monitor = MagicMock()
+    event_monitor.get_latest.return_value = {
+        "active_window": "Visual Studio Code",
+        "idle_time_seconds": 10,
+        "cpu_percent": 5.0,
+        "ram_percent": 30.0,
+    }
+    builder = ContextBuilder(config, memory_manager, event_monitor)
+    context = builder.build_context()
+
+    assert "Responde breve en VS Code" in context
+    assert "Tono general cercano" in context
+    assert "No usar en navegador" not in context
+
+
+def test_context_rules_hidden_when_disabled(config, memory_manager):
+    memory_manager.get_context_rules.return_value = [
+        _rule_rule("r1", "Regla visible", app=""),
+    ]
+    event_monitor = MagicMock()
+    event_monitor.get_latest.return_value = {
+        "active_window": "Code",
+        "idle_time_seconds": 10,
+        "cpu_percent": 5.0,
+        "ram_percent": 30.0,
+    }
+    disabled = dict(config)
+    disabled["memory"] = {"context_rules_enabled": False}
+    builder = ContextBuilder(disabled, memory_manager, event_monitor)
+    assert "Regla visible" not in builder.build_context()
+
+
+def test_context_rules_app_rule_needs_visible_window(config, memory_manager):
+    memory_manager.get_context_rules.return_value = [
+        _rule_rule("r1", "Solo en Code", app="Code"),
+        _rule_rule("r2", "Siempre", app=""),
+    ]
+    event_monitor = MagicMock()
+    event_monitor.get_latest.return_value = {
+        "active_window": "Code",
+        "idle_time_seconds": 10,
+        "cpu_percent": 5.0,
+        "ram_percent": 30.0,
+    }
+    disabled = dict(config)
+    disabled["privacy"] = {"monitor_active_window": False}
+    builder = ContextBuilder(disabled, memory_manager, event_monitor)
+    context = builder.build_context()
+    assert "Solo en Code" not in context
+    assert "Siempre" in context
+
+
+def test_context_rules_tolerate_memory_errors(config, memory_manager):
+    memory_manager.get_context_rules.side_effect = RuntimeError("boom")
+    builder = ContextBuilder(config, memory_manager)
+    assert "Rules:" in builder.build_context()

@@ -114,3 +114,42 @@ def test_save_and_load_preferences(state_manager, memory_manager):
     assert new_manager.get_state()["closeness"] == 0.1
     new_manager.load_from_preferences(memory_manager)
     assert new_manager.get_state()["closeness"] == 0.42
+
+
+def test_load_restores_all_fields_without_offline_decay(state_manager, memory_manager):
+    expected = {
+        "happiness": 0.21,
+        "energy": 0.32,
+        "curiosity": 0.43,
+        "closeness": 0.54,
+        "connection": 0.65,
+    }
+    state_manager._state.update(expected)
+    state_manager.save_to_preferences(memory_manager)
+
+    restored = StateManager({"personality": {}})
+    # Simula que el proceso llevaba un día abierto/cerrado antes de cargar.
+    restored._last_update = time.time() - 86400
+    restored.load_from_preferences(memory_manager)
+    loaded = restored.get_state()
+    for field, value in expected.items():
+        assert loaded[field] == pytest.approx(value, abs=0.001)
+
+
+def test_bind_persistence_autosaves_updates(state_manager, memory_manager):
+    state_manager.bind_persistence(memory_manager, min_interval=0)
+    state_manager.update("positive_feedback")
+    stored = memory_manager.load_user_state()
+    assert stored is not None
+    assert stored["happiness"] == pytest.approx(
+        state_manager.get_state()["happiness"], abs=0.001
+    )
+    assert stored["connection"] == pytest.approx(
+        state_manager.get_state()["connection"], abs=0.001
+    )
+
+
+def test_autosave_respects_min_interval(state_manager, memory_manager):
+    state_manager.bind_persistence(memory_manager, min_interval=9999)
+    state_manager.update("positive_feedback")
+    assert memory_manager.load_user_state() is None

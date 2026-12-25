@@ -273,3 +273,81 @@ def test_runtime_debug_override_does_not_modify_config(
         assert config["logs"]["debug_prompts"] is False
     finally:
         clear_debug_prompts_override()
+
+
+def test_build_messages_includes_profile_block(config, mock_context_builder, mock_memory_manager):
+    profile_manager = MagicMock()
+    profile_manager.get_active_user_id.return_value = "u1"
+    profile_manager.get_profile.return_value = {
+        "id": "u1",
+        "display_name": "Ana",
+        "preferred_name": "Anita",
+        "language": "en",
+        "response_style": "concise",
+    }
+    builder = PromptBuilder(
+        config, mock_context_builder, mock_memory_manager,
+        profile_manager=profile_manager,
+    )
+    messages = builder.build_messages("Hello")
+    system = messages[0]["content"]
+    assert "[User profile]" in system
+    assert "Call the user: Anita" in system
+    assert "Conversation language: en" in system
+    assert "Preferred response style: concise" in system
+
+
+def test_build_messages_profile_errors_are_ignored(config, mock_context_builder, mock_memory_manager):
+    profile_manager = MagicMock()
+    profile_manager.get_profile.side_effect = RuntimeError("boom")
+    builder = PromptBuilder(
+        config, mock_context_builder, mock_memory_manager,
+        profile_manager=profile_manager,
+    )
+    assert "[User profile]" not in builder.build_messages("Hello")[0]["content"]
+
+
+def test_build_proactive_prompt_includes_recalled_memories(config, mock_context_builder, mock_memory_manager):
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    messages = builder.build_proactive_prompt(
+        "app_opened",
+        recalled_memories=[
+            {
+                "document": "User está preparando una charla",
+                "metadata": {"timestamp": "2026-06-01T10:00:00"},
+            }
+        ],
+    )
+    system = messages[0]["content"]
+    assert "[Recalled Memories]" in system
+    assert "User está preparando una charla" in system
+    assert "never invent" in system
+    assert "Make a brief, natural comment" in messages[-1]["content"]
+
+
+def test_build_proactive_prompt_without_memories_has_no_section(config, mock_context_builder, mock_memory_manager):
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    messages = builder.build_proactive_prompt("app_opened")
+    assert "[Recalled Memories]" not in messages[0]["content"]
+
+
+def test_build_messages_respects_memory_policy_toggles(config, mock_context_builder, mock_memory_manager):
+    mock_memory_manager.query_episodic.return_value = [
+        {"document": "Recuerdo", "distance": 0.1, "metadata": {}}
+    ]
+    mock_memory_manager.query_memories.return_value = [
+        {"document": "Dato largo", "distance": 0.1, "metadata": {}}
+    ]
+    mock_memory_manager.search_notes_semantic.return_value = [
+        {"document": "Nota", "metadata": {"title": "Nota relevante"}}
+    ]
+
+    config["memory"] = {"long_term_enabled": False, "medium_term_enabled": False}
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    system = builder.build_messages("Hola")[0]["content"]
+    assert "[Important Memories]" not in system
+    assert "[Things I Know About You]" not in system
+    assert "[Relevant Notes]" not in system
+    mock_memory_manager.query_episodic.assert_not_called()
+    mock_memory_manager.query_memories.assert_not_called()
+    mock_memory_manager.search_notes_semantic.assert_not_called()

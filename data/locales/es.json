@@ -33,7 +33,8 @@
       "notes": "Notas",
       "reminders": "Recordatorios",
       "episodic": "Memorias Episódicas"
-    }
+    },
+    "profile": "Perfil"
   },
   "chat": {
     "input_placeholder": "Escribe un mensaje...",
@@ -391,7 +392,47 @@
       "temperature": "Temperatura:",
       "temperature_default": "Valor del proveedor",
       "tip_llm_temperature": "Creatividad de las respuestas. Valores bajos son más predecibles; valores altos son más variados.",
-      "tip_llm_temperature_default": "No enviar temperatura y dejar que el proveedor use su valor por defecto."
+      "tip_llm_temperature_default": "No enviar temperatura y dejar que el proveedor use su valor por defecto.",
+      "memory_short_term_enabled": "Usar memoria de corto plazo",
+      "memory_medium_term_enabled": "Usar memoria de medio plazo",
+      "memory_long_term_enabled": "Usar memoria de largo plazo",
+      "memory_context_rules_enabled": "Aplicar reglas de contexto",
+      "memory_context_rules": "Reglas de contexto",
+      "rule_trigger_placeholder": "Ej.: Respóndeme de forma breve cuando programe",
+      "rule_trigger": "Regla:",
+      "rule_app_placeholder": "Opcional: app o ventana (ej.: Visual Studio Code)",
+      "rule_app": "Aplicar en:",
+      "rule_active": "Regla activa",
+      "rule_save": "Guardar regla",
+      "rule_delete": "Borrar regla"
+    },
+    "profiles": {
+      "title": "Perfiles",
+      "description": "Cada perfil guarda su propia identidad, preferencias, memorias y relación. Los perfiles locales no son cuentas con contraseña.",
+      "name": "Nombre visible",
+      "preferred_name": "Nombre preferido",
+      "language": "Idioma de conversación",
+      "language_es": "Español",
+      "language_en": "Inglés",
+      "style": "Estilo de respuesta",
+      "style_concise": "Breve",
+      "style_balanced": "Equilibrado",
+      "style_detailed": "Detallado",
+      "save": "Guardar cambios",
+      "new": "Nuevo perfil",
+      "use": "Usar este perfil",
+      "delete": "Eliminar perfil",
+      "close": "Cerrar",
+      "active": "activo",
+      "relationship_summary": "Relación: {stage} · cercanía {closeness}% · conexión {connection}% · {count} interacciones",
+      "stage_new": "nueva",
+      "stage_warming": "tomando confianza",
+      "stage_close": "cercana",
+      "stage_trusted": "de confianza",
+      "delete_confirm_title": "Eliminar perfil",
+      "delete_confirm_body": "Se borrarán todas las memorias, notas, recordatorios y preferencias de este perfil. Esta acción no se puede deshacer.",
+      "wait_for_reply": "Espera a que termine la respuesta actual antes de cambiar de perfil.",
+      "switched": "Perfil activo: {name}. La conversación empieza de nuevo para este perfil."
     }
   },
   "prompts": {
@@ -432,7 +473,8 @@
     "radiant": "{name} está radiante hoy ✨",
     "curious": "{name} tiene curiosidad por lo que haces...",
     "listening": "{name} está escuchando.",
-    "provider_indicator": "{provider} · {model}"
+    "provider_indicator": "{provider} · {model}",
+    "active_profile": "Perfil activo: {name}"
   },
   "tray": {
     "welcome_title": "TomoDesk",

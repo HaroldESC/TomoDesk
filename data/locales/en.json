@@ -33,7 +33,8 @@
       "notes": "Notes",
       "reminders": "Reminders",
       "episodic": "Episodic Memories"
-    }
+    },
+    "profile": "Profile"
   },
   "chat": {
     "input_placeholder": "Type a message...",
@@ -391,7 +392,47 @@
       "temperature": "Temperature:",
       "temperature_default": "Provider default",
       "tip_llm_temperature": "Creativity of the responses. Lower values are more predictable; higher values are more varied.",
-      "tip_llm_temperature_default": "Do not send a temperature and let the provider use its own default."
+      "tip_llm_temperature_default": "Do not send a temperature and let the provider use its own default.",
+      "memory_short_term_enabled": "Use short-term memory",
+      "memory_medium_term_enabled": "Use medium-term memory",
+      "memory_long_term_enabled": "Use long-term memory",
+      "memory_context_rules_enabled": "Apply context rules",
+      "memory_context_rules": "Context rules",
+      "rule_trigger_placeholder": "E.g.: Keep it brief when I am coding",
+      "rule_trigger": "Rule:",
+      "rule_app_placeholder": "Optional: app or window (e.g.: Visual Studio Code)",
+      "rule_app": "Apply in:",
+      "rule_active": "Rule active",
+      "rule_save": "Save rule",
+      "rule_delete": "Delete rule"
+    },
+    "profiles": {
+      "title": "Profiles",
+      "description": "Each profile stores its own identity, preferences, memories and relationship. Local profiles are not password-protected accounts.",
+      "name": "Display name",
+      "preferred_name": "Preferred name",
+      "language": "Conversation language",
+      "language_es": "Spanish",
+      "language_en": "English",
+      "style": "Response style",
+      "style_concise": "Concise",
+      "style_balanced": "Balanced",
+      "style_detailed": "Detailed",
+      "save": "Save changes",
+      "new": "New profile",
+      "use": "Use this profile",
+      "delete": "Delete profile",
+      "close": "Close",
+      "active": "active",
+      "relationship_summary": "Relationship: {stage} · closeness {closeness}% · connection {connection}% · {count} interactions",
+      "stage_new": "new",
+      "stage_warming": "warming up",
+      "stage_close": "close",
+      "stage_trusted": "trusted",
+      "delete_confirm_title": "Delete profile",
+      "delete_confirm_body": "All memories, notes, reminders and preferences for this profile will be deleted. This cannot be undone.",
+      "wait_for_reply": "Wait for the current reply to finish before switching profiles.",
+      "switched": "Active profile: {name}. The conversation starts fresh for this profile."
     }
   },
   "prompts": {
@@ -432,7 +473,8 @@
     "radiant": "{name} is radiant today ✨",
     "curious": "{name} is curious about what you're doing...",
     "listening": "{name} is listening.",
-    "provider_indicator": "{provider} · {model}"
+    "provider_indicator": "{provider} · {model}",
+    "active_profile": "Active profile: {name}"
   },
   "tray": {
     "welcome_title": "TomoDesk",

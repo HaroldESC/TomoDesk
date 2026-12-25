@@ -10,9 +10,20 @@ class EpisodicSummarizer:
         self.memory_manager = memory_manager
         self.llm_provider = llm_provider
         self.config = config
-        self.message_threshold = config.get("memory", {}).get("episodic_message_threshold", 15)
-        self.importance_threshold = config.get("memory", {}).get("episodic_auto_threshold", 0.6)
         self._last_check_message_count = 0
+
+    @property
+    def message_threshold(self) -> int:
+        return max(
+            1, int(self._config_memory().get("episodic_message_threshold", 15))
+        )
+
+    @property
+    def importance_threshold(self) -> float:
+        return float(self._config_memory().get("episodic_auto_threshold", 0.6))
+
+    def _config_memory(self) -> Dict:
+        return self.config.get("memory", {})
 
     def should_check(self) -> bool:
         recent = self.memory_manager.get_recent_messages()
@@ -25,8 +36,12 @@ class EpisodicSummarizer:
             return True
         return False
 
-    def summarize_conversation(self) -> List[Dict]:
-        recent = self.memory_manager.get_recent_messages(n=self.message_threshold * 2)
+    def summarize_conversation(
+        self, user_id: str | None = None, messages: List[Dict] | None = None
+    ) -> List[Dict]:
+        recent = messages if messages is not None else self.memory_manager.get_recent_messages(
+            n=self.message_threshold * 2
+        )
 
         if len(recent) < 10:
             logger.debug("Not enough messages to summarize")
@@ -49,11 +64,7 @@ class EpisodicSummarizer:
         for item in results:
             if item.get("importance_score", 0) >= self.importance_threshold:
                 try:
-                    self.memory_manager.add_episodic_memory(
-                        summary=item["summary"],
-                        importance_score=item["importance_score"],
-                        source="auto",
-                    )
+                    self._store_memory(item, user_id=user_id)
                     item["stored"] = True
                     logger.info(f"Auto-saved episodic memory: {item['summary'][:80]}...")
                 except Exception as e:
@@ -65,7 +76,22 @@ class EpisodicSummarizer:
 
         return stored
 
-    def summarize_on_session_end(self) -> List[Dict]:
+    def _store_memory(self, item: Dict, user_id: str | None = None) -> None:
+        kwargs = {
+            "summary": item["summary"],
+            "importance_score": item["importance_score"],
+            "source": "auto",
+        }
+        kind = item.get("kind") or "event"
+        try:
+            self.memory_manager.add_episodic_memory(
+                **kwargs, kind=kind, user_id=user_id
+            )
+        except TypeError:
+            # Compatibilidad con dobles de test y managers antiguos.
+            self.memory_manager.add_episodic_memory(**kwargs)
+
+    def summarize_on_session_end(self, user_id: str | None = None) -> List[Dict]:
         recent = self.memory_manager.get_recent_messages()
 
         if len(recent) < 5:
@@ -89,11 +115,7 @@ class EpisodicSummarizer:
         for item in results:
             if item.get("importance_score", 0) >= self.importance_threshold:
                 try:
-                    self.memory_manager.add_episodic_memory(
-                        summary=item["summary"],
-                        importance_score=item["importance_score"],
-                        source="auto",
-                    )
+                    self._store_memory(item, user_id=user_id)
                     item["stored"] = True
                 except Exception as e:
                     logger.error(f"Failed to store session memory: {e}")
@@ -131,11 +153,12 @@ Conversation:
 Respond with a JSON array. Each element must have:
 - "summary": A single concise sentence in the same language as the conversation.
 - "importance_score": A float from 0.0 to 1.0 (0.8+ = major milestone, 0.6-0.8 = notable event, <0.6 = minor).
+- "kind": one of "event", "goal", "preference", "milestone". Use "goal" for an ongoing aim or commitment.
 
 Example response:
 [
-  {{"summary": "User started a new Python project called TomoDesk", "importance_score": 0.85}},
-  {{"summary": "User prefers dark mode for coding", "importance_score": 0.55}}
+  {{"summary": "User started a new Python project called TomoDesk", "importance_score": 0.85, "kind": "goal"}},
+  {{"summary": "User prefers dark mode for coding", "importance_score": 0.55, "kind": "preference"}}
 ]
 
 If nothing important happened, return an empty array: []
@@ -169,11 +192,16 @@ Only include genuinely important information. If nothing notable happened, retur
             data = json.loads(response)
             if isinstance(data, list):
                 valid = []
+                allowed_kinds = {"event", "goal", "preference", "milestone"}
                 for item in data:
                     if isinstance(item, dict) and "summary" in item:
+                        kind = str(item.get("kind", "event")).strip().lower()
+                        if kind not in allowed_kinds:
+                            kind = "event"
                         valid.append({
                             "summary": str(item["summary"]),
                             "importance_score": float(item.get("importance_score", 0.5)),
+                            "kind": kind,
                         })
                 return valid
             else:

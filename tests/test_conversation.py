@@ -104,3 +104,66 @@ def test_chat_stream_registers_suggestion_and_does_not_repeat(
 
     second = "".join(engine.chat_stream("Second"))
     assert "/remember" not in second
+
+
+def test_chat_discards_turn_when_profile_changes_mid_response(
+    mock_prompt_builder, mock_memory_manager
+):
+    mock_memory_manager.user_id = "perfil-a"
+    provider = MagicMock()
+
+    def generate(messages):
+        # Simula el cambio de perfil ocurrido mientras el LLM respondía.
+        mock_memory_manager.user_id = "perfil-b"
+        return "respuesta tardía"
+
+    provider.generate.side_effect = generate
+    engine = ConversationEngine(
+        provider, mock_prompt_builder, mock_memory_manager, {}
+    )
+    result = engine.chat("Hola")
+    assert result == "respuesta tardía"
+    mock_memory_manager.add_message.assert_not_called()
+
+
+def test_chat_stream_does_not_store_assistant_after_profile_change(
+    mock_prompt_builder, mock_memory_manager
+):
+    mock_memory_manager.user_id = "perfil-a"
+    provider = MagicMock()
+
+    def stream(messages):
+        mock_memory_manager.user_id = "perfil-b"
+        yield "Hola"
+        yield " mundo"
+
+    provider.generate_stream.side_effect = stream
+    engine = ConversationEngine(
+        provider, mock_prompt_builder, mock_memory_manager, {}
+    )
+    assert "".join(engine.chat_stream("Hi")) == "Hola mundo"
+    mock_memory_manager.add_message.assert_any_call("user", "Hi")
+    assert not any(
+        c.args == ("assistant", "Hola mundo")
+        for c in mock_memory_manager.add_message.call_args_list
+    )
+
+
+def test_summarize_session_respects_auto_session_summary_setting(mock_memory_manager):
+    summarizer = MagicMock()
+    engine = ConversationEngine(
+        MagicMock(), MagicMock(), mock_memory_manager,
+        {"memory": {"auto_session_summary": False}},
+        episodic_summarizer=summarizer,
+    )
+    assert engine.summarize_session() == []
+    summarizer.summarize_on_session_end.assert_not_called()
+
+    mock_memory_manager.user_id = "u1"
+    engine_enabled = ConversationEngine(
+        MagicMock(), MagicMock(), mock_memory_manager,
+        {"memory": {"auto_session_summary": True}},
+        episodic_summarizer=summarizer,
+    )
+    engine_enabled.summarize_session()
+    summarizer.summarize_on_session_end.assert_called_once_with(user_id="u1")

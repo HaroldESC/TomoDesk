@@ -20,6 +20,7 @@ logs:
 memory:
   auto_session_summary: false
   chroma_persist_path: ./chroma_db
+  context_rules_enabled: true
   embedding_model: all-MiniLM-L6-v2
   episodic_auto_threshold: 0.6
   episodic_message_threshold: 15

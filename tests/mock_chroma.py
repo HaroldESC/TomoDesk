@@ -62,6 +62,17 @@ class MockChroma:
             _log.exception("MockChroma query_collection failed")
             return []
 
+    def update_in_collection(
+        self, collection, ids, documents=None, metadatas=None
+    ):
+        for doc in self.collections.get(collection, []):
+            if doc["id"] in ids:
+                index = ids.index(doc["id"])
+                if documents is not None:
+                    doc["document"] = documents[index]
+                if metadatas is not None:
+                    doc["metadata"] = metadatas[index]
+
     def get_all(self, collection):
         try:
             if self.fail_get:
