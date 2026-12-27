@@ -9,18 +9,43 @@ target tier, not a hard commitment:
 
 | Tier | Meaning |
 |---|---|
-| **Next** | Targeted for the next minor releases (`v1.7.x`). |
-| **Later** | `v1.8.x`–`v1.9.x`, after the next tier lands. |
+| **Next** | Targeted for the next minor releases (`v1.12.x`). |
+| **Later** | `v1.13.x` onward, after the next tier lands. |
 | **Major** | `v2.0.0`-class architectural or breaking work. |
 | **Backlog** | Unscheduled; valuable but needs scoping. |
 | **Ongoing** | Continuous work, no target version. |
 
 ## Released
 
+### v1.11.0
+
+- Local switchable user profiles in SQLite with isolated notes, reminders,
+  interaction logs, episodic and long-term memories, context rules and full
+  emotional state; existing data migrates to the `default` profile. Profile
+  menu/dialog with identity fields, relationship summary, safe switching and
+  deletion of inactive profiles.
+- Full five-variable emotional state persistence with throttled autosave and
+  explicit save on shutdown/profile switch; restoring a profile applies no
+  decay for the time the app was closed.
+- Memory policy controls in Settings (short/medium/long-term toggles, notes and
+  context-rule toggles, thresholds, optional session summaries) plus a
+  per-profile context-rule editor whose rules are filtered by active window app
+  and injected into the prompt context.
+- Deterministic episodic recall ranking (semantic similarity, importance and
+  recency, with deduplication and stable tie-breaking). Proactive comments use
+  an asynchronous single-flight LLM path grounded in recalled memories, with
+  canned fallback and stale results discarded after a profile switch or
+  disabling.
+- Optional session-end episodic summaries and typed episodic entries (`event`,
+  `goal`, `preference`, `milestone`) stored per profile.
+
 ### v1.10.0
 
 - Embedded llama.cpp is the default on fresh installs; the one-screen first-run
   wizard downloads the curated GGUF in one click without restarting.
+- Setup wizard mode options are clickable cards with a Recommended pill and a
+  collapsible Advanced options section; external providers start on
+  OpenAI-compatible.
 - Dynamic provider settings with endpoint/model validation, model discovery,
   effective-model display and per-provider drafts.
 - Active provider shown safely in UI/CLI/debug; provider changes apply live
@@ -243,9 +268,10 @@ target tier, not a hard commitment:
   tutorial with anchored hints shipped in v1.0.0 and is replayable from
   Settings; the six existing shortcuts are documented nowhere and the About
   dialog links to no site. — **Later**
-- Refactor large GUI modules for maintainability: `settings_dialog.py` (~2050
-  lines), `overlay_window.py` (~745) and `main_window.py` (~640) each mix
-  several unrelated concerns. — **Later**
+- Refactor large GUI modules for maintainability: `settings_dialog.py` (~2150
+  lines), `overlay_window.py` (~750), `main_window.py` (~810) and
+  `provider_settings.py` (~1300) each mix several unrelated concerns. —
+  **Later**
 - Improve the terminal/console experience and CLI feature parity. Commands
   (`/note`, `/remind`, `/memories`, `/proactive`, `/debug`, ...) are shared
   with the GUI, but the CLI cannot edit any setting and the REPL is a bare
@@ -294,17 +320,15 @@ target tier, not a hard commitment:
 
 ### Memory, emotions and relationship
 
-- Tune memory policies from the UI: thresholds, context rules and
-  short/mid/long-term toggles. Episodic thresholds and the short-term cap are
-  already exposed in Settings, and the CP/MP/LP toggles and `include_notes` are
-  honored at runtime; context rules still have neither UI nor consumer. — **Next**
-- Revise the affection/closeness model and persist relationship state per user
-  profile. Only `closeness` is persisted today; happiness, energy, curiosity
-  and connection reset on every start. — **Next**
-- Add per-user profile configuration (identity, preferences, relationship). — **Next**
-- Improve episodic recall ranking (today a distance cutoff plus top-N) and
-  connect episodic memory to the proactive engine for session-level goals;
-  `build_proactive_prompt` exists but nothing calls it. — **Next**
+- Revise the affection/closeness model (stages, progression, decay). The full
+  emotional vector is now persisted per profile, but the relationship model
+  itself is still the original one. — **Next**
+- Use per-profile preferences in prompts and expose them in the profile
+  dialog; the `user_preferences` storage exists (v1.11.0) but nothing reads it
+  yet. — **Next**
+- Add session-level goal tracking on top of typed `goal` episodic entries;
+  recall ranking and proactive memory grounding shipped in v1.11.0, but goals
+  are plain memories without a lifecycle. — **Next**
 - Make emotions fully optional, including a no-AI mode for the companion. — **Later**
 
 ### Proactivity, triggers and environmental awareness
@@ -314,9 +338,10 @@ target tier, not a hard commitment:
   than X minutes ago; speak on idle > Y minutes, on a prolonged context change,
   or when explicitly called. Cooldown, max-per-hour, random probability and
   Focus/DND already gate the triggers; there is no typing detection, the idle
-  threshold is hardcoded to 10 minutes, the rules are not named or traced, and
-  the LLM is not involved: canned pack phrases are used. Keep the LLM deciding
-  *what* to say, not *when*. — **Next**
+  threshold is hardcoded to 10 minutes, and the rules are not named or traced.
+  Since v1.11.0 the LLM generates proactive comments when relevant recalled
+  memories exist (canned pack phrases remain the fallback), but there is still
+  no typing detection and the policy only gates *when*. — **Next**
 - Improve application detection and per-app comments by feeding the model a
   narrow, well-defined context (visible/taskbar apps, active window, session
   duration). The prompt already receives time of day, active window, idle
