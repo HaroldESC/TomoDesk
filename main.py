@@ -88,6 +88,7 @@ def _initialize(config):
     from src.memory.memory import MemoryManager
     from src.core.profiles import ProfileManager
     from src.core.state import StateManager
+    from src.core.input_activity import InputActivityTracker
     from src.llm.proactive_policy import ProactivePolicy
     from src.personality.comment_loader import CommentLoader
     from src.core.context import ContextBuilder
@@ -128,6 +129,19 @@ def _initialize(config):
 
     pack_manager = fut_pack.result()
     proactive_policy = ProactivePolicy(config)
+    try:
+        from src.platform import get_platform
+
+        platform = get_platform()
+        capabilities = platform.capabilities()
+        proactive_policy.set_input_tracker(
+            InputActivityTracker(
+                platform.get_idle_time_ms,
+                available=bool(capabilities.idle_time),
+            )
+        )
+    except Exception:
+        logger.debug("Input activity tracking unavailable", exc_info=True)
 
     comment_loader = CommentLoader(
         str(paths.resolve(config, "paths", "comments_yaml")),
@@ -561,6 +575,7 @@ def run_gui(config):
                 overlay._bubble_hide_signal.emit()
             else:
                 window.add_user_message(user_input)
+                deps["proactive_engine"].note_user_message()
 
                 def _do_overlay_chat():
                     try:
@@ -689,6 +704,7 @@ def run_cli(config):
                 continue
 
             print()
+            proactive_engine.note_user_message()
             response = engine.chat(user_input)
             print(f"{config['personality']['name']}: {response}\n")
 

@@ -214,6 +214,67 @@ class TestTriggerGuards:
         monitor._check_triggers(dict(SNAPSHOT, cpu_percent=95.0))
         assert triggers.count("system_resources") == 2
 
+    def test_idle_threshold_is_configurable(self):
+        triggers = []
+        monitor = EventMonitor(
+            MagicMock(), {"modes": {"proactive_idle_minutes": 1}}
+        )
+        state = MagicMock()
+        monitor.set_state_manager(state)
+        monitor._trigger_callback = lambda t, p: triggers.append((t, p))
+        monitor._check_triggers(dict(SNAPSHOT, idle_time_seconds=61))
+        idle = [p for t, p in triggers if t == "idle_long"]
+        assert idle == [{"idle_minutes": 1}]
+        assert any(
+            call.args and call.args[0] == "idle"
+            for call in state.update.call_args_list
+        )
+
+    def test_default_idle_threshold_is_ten_minutes(self):
+        triggers = []
+        monitor = EventMonitor(MagicMock(), {})
+        monitor._trigger_callback = lambda t, p: triggers.append(t)
+        monitor._check_triggers(dict(SNAPSHOT, idle_time_seconds=61))
+        assert "idle_long" not in triggers
+
+    def test_app_focus_prolonged_fires_once_per_dwell_and_resets(self):
+        triggers = []
+        monitor = EventMonitor(
+            MagicMock(), {"modes": {"proactive_prolonged_context_minutes": 1}}
+        )
+        monitor._trigger_callback = lambda t, p: triggers.append((t, p))
+        code = dict(SNAPSHOT, active_window="Code")
+        monitor._check_triggers(code)
+        assert not any(t == "app_focus_prolonged" for t, _ in triggers)
+
+        monitor._dwell_started_at -= 61
+        monitor._check_triggers(code)
+        prolonged = [p for t, p in triggers if t == "app_focus_prolonged"]
+        assert prolonged == [{"window": "Code", "minutes": 1}]
+
+        # No se repite mientras siga en la misma ventana.
+        monitor._check_triggers(code)
+        assert len([t for t, _ in triggers if t == "app_focus_prolonged"]) == 1
+
+        # Cambiar de ventana reinicia el conteo y permite otro aviso.
+        chrome = dict(SNAPSHOT, active_window="Chrome")
+        monitor._check_triggers(chrome)
+        monitor._dwell_started_at -= 61
+        monitor._check_triggers(chrome)
+        prolonged = [p for t, p in triggers if t == "app_focus_prolonged"]
+        assert len(prolonged) == 2
+        assert prolonged[-1] == {"window": "Chrome", "minutes": 1}
+
+    def test_app_focus_prolonged_respects_default_thirty_minutes(self):
+        triggers = []
+        monitor = EventMonitor(MagicMock(), {})
+        monitor._trigger_callback = lambda t, p: triggers.append(t)
+        snap = dict(SNAPSHOT, active_window="Code")
+        monitor._check_triggers(snap)
+        monitor._dwell_started_at -= 61
+        monitor._check_triggers(snap)
+        assert "app_focus_prolonged" not in triggers
+
 
 class TestTriggerKeywords:
     """Los terminos no deben coincidir con substrings genericos."""

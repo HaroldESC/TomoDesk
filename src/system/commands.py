@@ -3,6 +3,7 @@ import logging
 from typing import Dict, Optional, Tuple
 
 from src.config.config import save_config
+from src.core.relationship import stage_info
 from src.llm import download
 from src.memory.memory import MemoryManager
 
@@ -36,6 +37,8 @@ def handle_command(
         "/context": cmd_context,
         "/proactive": cmd_proactive,
         "/mood": cmd_mood,
+        "/goal": cmd_goal,
+        "/goals": cmd_goal,
         "/episodic": cmd_episodic_stats,
         "/gui": cmd_gui,
         "/model": cmd_model,
@@ -418,6 +421,19 @@ def format_proactive_status(stats: Dict, i18n=None) -> str:
     cooldown = stats.get("cooldown_remaining", 0)
     if cooldown > 0:
         lines.append(i18n.t("commands.proactive_cooldown", seconds=int(cooldown)))
+    decision = stats.get("last_decision")
+    if isinstance(decision, dict):
+        rule = decision.get("rule", "allowed")
+        detail = decision.get("detail") or ""
+        detail_suffix = f" · {detail}" if detail else ""
+        lines.append(
+            i18n.t(
+                "commands.proactive_last_decision",
+                rule=i18n.t(f"commands.proactive_rule_{rule}"),
+                trigger=decision.get("trigger", ""),
+                detail=detail_suffix,
+            )
+        )
     return "\n".join(lines)
 
 
@@ -457,10 +473,87 @@ def cmd_mood(
             value=state[var_name],
         ))
 
+    info = stage_info(state.get("closeness", 0.0))
+    stage_label = i18n.t(f"dialogs.profiles.stage_{info.stage}")
+    if info.next_stage:
+        lines.append(i18n.t(
+            "commands.mood_stage",
+            stage=stage_label,
+            progress=int(round(info.progress * 100)),
+            next_stage=i18n.t(f"dialogs.profiles.stage_{info.next_stage}"),
+        ))
+    else:
+        lines.append(i18n.t("commands.mood_stage_top", stage=stage_label))
+
     if instruction:
         lines.append(f"\n{i18n.t('commands.mood_tone_instruction', instruction=instruction)}")
 
     return ("\n".join(lines), True)
+
+
+def cmd_goal(
+    args, memory_manager, config, state_manager=None, **kwargs
+) -> Tuple[Optional[str], bool]:
+    """Gestiona objetivos de sesión: list, add, done y drop."""
+    i18n = kwargs.get("i18n")
+    text = (args or "").strip()
+    parts = text.split(maxsplit=1)
+    subcommand = parts[0].lower() if parts else "list"
+    rest = parts[1].strip() if len(parts) > 1 else ""
+
+    if subcommand in ("list", "ls"):
+        goals = memory_manager.list_goals()
+        if not goals:
+            return (i18n.t("commands.goal_empty"), True)
+        lines = [i18n.t("commands.goal_list_header")]
+        for goal in goals:
+            status = goal.get("status", "active")
+            lines.append(
+                i18n.t(
+                    "commands.goal_list_item",
+                    id=goal["id"],
+                    status=i18n.t(f"commands.goal_status_{status}"),
+                    summary=goal.get("summary", ""),
+                )
+            )
+        return ("\n".join(lines), True)
+
+    if subcommand == "add":
+        if not rest:
+            return (i18n.t("commands.goal_usage"), True)
+        goal_id = memory_manager.add_goal(rest)
+        return (
+            i18n.t("commands.goal_added", id=goal_id, summary=rest),
+            True,
+        )
+
+    if subcommand in ("done", "complete", "completed"):
+        target_status = "completed"
+    elif subcommand in ("drop", "abandon", "cancel", "abandoned"):
+        target_status = "abandoned"
+    else:
+        return (i18n.t("commands.goal_usage"), True)
+
+    try:
+        goal_id = int(rest.split()[0])
+    except (ValueError, IndexError):
+        return (i18n.t("commands.goal_usage"), True)
+
+    if not memory_manager.set_goal_status(goal_id, target_status):
+        return (i18n.t("commands.goal_not_found", id=goal_id), True)
+
+    goal = memory_manager.get_goal(goal_id) or {}
+    if target_status == "completed" and state_manager is not None:
+        state_manager.update("goal_completed")
+    key = (
+        "commands.goal_completed"
+        if target_status == "completed"
+        else "commands.goal_dropped"
+    )
+    return (
+        i18n.t(key, id=goal_id, summary=goal.get("summary", "")),
+        True,
+    )
 
 
 def cmd_episodic_stats(args, memory_manager, config, **kwargs) -> Tuple[Optional[str], bool]:

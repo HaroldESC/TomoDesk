@@ -1656,3 +1656,29 @@ class TestContextRulesEditor:
         dialog.rule_trigger.setText("   ")
         dialog._save_context_rule()
         assert memory_manager.get_context_rules(include_inactive=True) == []
+
+
+class TestProactiveActivitySettings:
+    def test_defaults_and_tooltips(self, qtbot, mock_config, mock_i18n):
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        assert dialog.idle_spin.value() == 10
+        assert dialog.quiet_spin.value() == 2
+        assert dialog.idle_spin.toolTip() == "dialogs.settings.tip_idle_spin"
+        assert dialog.quiet_spin.toolTip() == "dialogs.settings.tip_quiet_spin"
+
+    def test_values_are_loaded_from_config(self, qtbot, mock_config, mock_i18n):
+        mock_config["modes"] = {
+            "proactive_idle_minutes": 15,
+            "proactive_quiet_minutes": 5,
+        }
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        assert dialog.idle_spin.value() == 15
+        assert dialog.quiet_spin.value() == 5
+
+    def test_values_are_saved(self, qtbot, mock_config, mock_i18n):
+        dialog = _make_dialog(qtbot, mock_config, mock_i18n)
+        dialog.idle_spin.setValue(20)
+        dialog.quiet_spin.setValue(7)
+        dialog._save_behavior()
+        assert mock_config["modes"]["proactive_idle_minutes"] == 20
+        assert mock_config["modes"]["proactive_quiet_minutes"] == 7

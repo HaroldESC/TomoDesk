@@ -64,3 +64,8 @@ random:
   - "I trust you can figure it out."
   - "Sometimes a break helps more than pushing through."
   - "Keep going!"
+app_focus_prolonged:
+  - "You have been on {window} for {minutes} minutes. Remember to stretch."
+  - "Lots of focus on {window}."
+  - "A quick break never hurts after {minutes} minutes on {window}."
+  - "{minutes} minutes deep in {window}. Take care of your eyes."

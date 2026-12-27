@@ -35,7 +35,8 @@ class PromptBuilder:
 
         context = self._context_builder.build_context()
         system_content = (self._build_system_prompt(emotional_state, state_manager)
-                          + "\n\n" + context + self._profile_block())
+                          + "\n\n" + context + self._profile_block()
+                          + self._goals_block())
 
         if include_memories:
             memory_config = self._config.get("memory", {})
@@ -96,7 +97,8 @@ class PromptBuilder:
 
         context = self._context_builder.build_context()
         system_content = (self._build_system_prompt(emotional_state, state_manager)
-                          + "\n\n" + context + self._profile_block())
+                          + "\n\n" + context + self._profile_block()
+                          + self._goals_block())
 
         memories = recalled_memories or []
         if memories:
@@ -157,7 +159,48 @@ class PromptBuilder:
             f"Conversation language: {profile.get('language') or 'es'}",
             f"Preferred response style: {profile.get('response_style') or 'balanced'}",
         ]
+        preferences = profile.get("preferences")
+        if isinstance(preferences, dict):
+            preference_lines = []
+            for key, label in (
+                ("about", "About the user"),
+                ("interests", "Interests"),
+                ("communication", "How to treat the user"),
+            ):
+                value = str(preferences.get(key) or "").strip()
+                if value:
+                    preference_lines.append(f"{label}: {value}")
+            if preference_lines:
+                lines.append("")
+                lines.append("[User preferences]")
+                lines.extend(preference_lines)
         return "\n".join(lines)
+
+    def _goals_block(self) -> str:
+        """Bloque con los objetivos activos del perfil (máx. 5)."""
+        lister = getattr(self._memory_manager, "list_goals", None)
+        if not callable(lister):
+            return ""
+        try:
+            goals = lister(status="active", limit=5) or []
+        except Exception:
+            logger.debug("No se pudieron cargar los objetivos activos", exc_info=True)
+            return ""
+        lines = []
+        for goal in goals:
+            if not isinstance(goal, dict):
+                continue
+            summary = str(goal.get("summary") or "").strip()
+            if summary:
+                lines.append(f"- {summary[:300]}")
+        if not lines:
+            return ""
+        return (
+            "\n\n[Active Goals]\n"
+            + "\n".join(lines)
+            + "\nReference these goals naturally when relevant. Do not invent "
+              "progress, completions, or goals that are not listed."
+        )
 
     def _provider_info(self):
         if self._provider_runtime is not None:

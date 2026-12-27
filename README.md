@@ -2,10 +2,10 @@
 
 > Desktop companion that merges an interactive character with an AI-powered productivity agent. Local-first, private, and customizable.
 
-![Version](https://img.shields.io/badge/version-1.11.0-blue)
+![Version](https://img.shields.io/badge/version-1.12.0-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Status](https://img.shields.io/badge/status-v1.11.0--release-yellow)
+![Status](https://img.shields.io/badge/status-v1.12.0--release-yellow)
 ![CI](https://github.com/HaroldESC/TomoDesk/actions/workflows/ci.yml/badge.svg)
 
 ## Table of Contents
@@ -157,8 +157,9 @@ Type `/help` in chat to see all available commands:
 - `/note add/list/show/delete/search` — manage notes
 - `/remind in/list/cancel` — manage reminders
 - `/remember importance:N <text>` — store an episodic memory
-- `/memories list/search/delete/important` — browse memories
-- `/proactive [on|off|focus|unfocus]` — control or view proactive comments status
+- `/memories list/search/delete/important` – browse memories
+- `/goal [list|add <text>|done <id>|drop <id>]` – manage session goals
+- `/proactive [on|off|focus|unfocus]` – control or view proactive comments status
 - `/mood` — view emotional state
 - `/episodic` — memory statistics
 - `/model [status|download|uninstall|delete]` — manage the local llama.cpp GGUF model

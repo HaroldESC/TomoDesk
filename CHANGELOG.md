@@ -5,6 +5,63 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-27
+
+### Added
+
+- Per-profile preferences (`about` ≤500 chars, `interests` and
+  `communication` ≤300 chars) stored under `user_preferences` for each explicit
+  profile id, editable in `ProfilesDialog` on create/update and exposed as
+  `preferences` in `ProfileManager.get_profile()` / `list_profiles()`. Chat and
+  proactive prompts include a `[User preferences]` block only when non-empty.
+- Pure relationship model (`src/core/relationship.py`) with stages `new`
+  (<0.2), `warming` (<0.5), `close` (<0.8) and `trusted` (≥0.8), plus progress
+  toward the next stage shown in the profile dialog and `/mood`.
+- Closeness progression revised: diminishing returns (`delta * (1 - closeness)`),
+  gains for user messages, long conversations, positive feedback, completed
+  reminders, session end and a new `goal_completed` event; negative feedback and
+  explicit ignore now reduce closeness at any level. Closeness decays at
+  `relationship.closeness_decay_per_day` (default `0.02`, `0` disables) only
+  while the app is open and never below `personality.initial_closeness`.
+- Session-level goals backed by `episodic_log` rows with `kind='goal'`:
+  `status` (`active` / `completed` / `abandoned`) and `closed_at` columns with
+  an idempotent migration. New `MemoryManager.add_goal`, `list_goals`,
+  `get_goal` and `set_goal_status` (SQLite + Chroma metadata sync) and
+  `/goal [list|add <text>|done <id>|drop <id>]` commands (`/help` and tooltip
+  updated). Completing a goal fires `goal_completed` when a state manager is
+  available. Active goals appear as `[Active Goals]` (max 5) in chat and
+  proactive prompts.
+- Named, traceable proactive decision policy: `ProactivePolicy.evaluate()`
+  returns `ProactiveDecision(allowed, rule, detail, trigger, timestamp)` with
+  ordered rules `focus_mode`, `dnd_mode`, `startup_greeting`, `disabled`,
+  `typing`, `recent_conversation`, `cooldown`, `hourly_limit`,
+  `random_probability` and `allowed`; Focus/DND now also suppress the
+  `session_start` greeting. Each decision is debug-logged and the last decision
+  (bounded deque) is exposed in stats and in `/proactive` status with
+  translated rule labels.
+- Input activity tracking (`src/core/input_activity.py`): lightweight polling of
+  the platform idle counter detects typing bursts (≥3 inputs in ~2.5 s → typing
+  grace ~2 s), degrades to a no-op when `capabilities.idle_time` is false and
+  starts/stops with the proactive timer. User chat messages from CLI and GUI
+  (main window and overlay) open a quiet window via `note_user_message()`.
+- New `modes` settings: `proactive_idle_minutes` (default 10, configurable
+  `EventMonitor` idle threshold), `proactive_quiet_minutes` (default 2, recent
+  conversation rule) and `proactive_prolonged_context_minutes` (default 30).
+  `EventMonitor` emits `app_focus_prolonged` once per dwell on the same window
+  with `{"window", "minutes"}`, reset on window change, with canned phrases in
+  both comment catalogs. Settings → Behavior → Proactive gains idle and quiet
+  minute spins with tooltips and search aliases.
+- `ProactiveEngine` passes human-readable trigger descriptions to the LLM prompt
+  instead of raw trigger names.
+
+### Changed
+
+- `rank_episodic` excludes completed/abandoned goals from `purpose="proactive"`
+  recall and applies the goal boost to active goals; closed goals remain
+  available as ordinary chat memories.
+- Profile relationship data now includes `next_stage`, `next_threshold` and
+  `stage_progress`.
+
 ## [1.11.0] - 2026-12-25
 
 ### Added

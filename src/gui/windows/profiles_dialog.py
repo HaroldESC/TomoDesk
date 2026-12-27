@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from src.core.profiles import DEFAULT_PROFILE_ID
+from src.core.profiles import DEFAULT_PROFILE_ID, PREFERENCE_LIMITS
 from src.gui.styles.styles import get_style_set
 from src.gui.utils import confirm, force_taskbar_entry
 
@@ -33,8 +33,8 @@ class ProfilesDialog(QDialog):
         self._selected_id = None
         self.switched = False
         self.setWindowTitle(self.i18n.t("dialogs.profiles.title"))
-        self.setMinimumSize(560, 380)
-        self.resize(640, 440)
+        self.setMinimumSize(560, 520)
+        self.resize(660, 580)
         self.setStyleSheet(styles["dialog"])
         self._setup_ui()
         self._load_profiles()
@@ -66,10 +66,26 @@ class ProfilesDialog(QDialog):
             self.style_combo.addItem(
                 self.i18n.t(f"dialogs.profiles.style_{value}"), value
             )
+        self.about_edit = QLineEdit()
+        self.about_edit.setMaxLength(PREFERENCE_LIMITS["about"])
+        self.about_edit.setToolTip(self.i18n.t("dialogs.profiles.about_tip"))
+        self.interests_edit = QLineEdit()
+        self.interests_edit.setMaxLength(PREFERENCE_LIMITS["interests"])
+        self.interests_edit.setToolTip(self.i18n.t("dialogs.profiles.interests_tip"))
+        self.communication_edit = QLineEdit()
+        self.communication_edit.setMaxLength(PREFERENCE_LIMITS["communication"])
+        self.communication_edit.setToolTip(
+            self.i18n.t("dialogs.profiles.communication_tip")
+        )
         form.addRow(self.i18n.t("dialogs.profiles.name"), self.name_edit)
         form.addRow(self.i18n.t("dialogs.profiles.preferred_name"), self.preferred_edit)
         form.addRow(self.i18n.t("dialogs.profiles.language"), self.language_combo)
         form.addRow(self.i18n.t("dialogs.profiles.style"), self.style_combo)
+        form.addRow(self.i18n.t("dialogs.profiles.about"), self.about_edit)
+        form.addRow(self.i18n.t("dialogs.profiles.interests"), self.interests_edit)
+        form.addRow(
+            self.i18n.t("dialogs.profiles.communication"), self.communication_edit
+        )
         panel.addLayout(form)
 
         self.relationship_label = QLabel("")
@@ -143,6 +159,10 @@ class ProfilesDialog(QDialog):
             return
         self.name_edit.setText(profile.get("display_name") or "")
         self.preferred_edit.setText(profile.get("preferred_name") or "")
+        preferences = profile.get("preferences") or {}
+        self.about_edit.setText(preferences.get("about") or "")
+        self.interests_edit.setText(preferences.get("interests") or "")
+        self.communication_edit.setText(preferences.get("communication") or "")
         self._set_combo(self.language_combo, profile.get("language") or "es")
         self._set_combo(self.style_combo, profile.get("response_style") or "balanced")
         self._show_relationship(profile)
@@ -162,15 +182,23 @@ class ProfilesDialog(QDialog):
     def _show_relationship(self, profile):
         rel = profile.get("relationship", {})
         stage = self.i18n.t(f"dialogs.profiles.stage_{rel.get('stage', 'new')}")
-        self.relationship_label.setText(
-            self.i18n.t(
-                "dialogs.profiles.relationship_summary",
-                stage=stage,
-                closeness=int(round(rel.get("closeness", 0.0) * 100)),
-                connection=int(round(rel.get("connection", 0.0) * 100)),
-                count=rel.get("interaction_count", 0),
-            )
+        summary = self.i18n.t(
+            "dialogs.profiles.relationship_summary",
+            stage=stage,
+            closeness=int(round(rel.get("closeness", 0.0) * 100)),
+            connection=int(round(rel.get("connection", 0.0) * 100)),
+            count=rel.get("interaction_count", 0),
         )
+        next_stage = rel.get("next_stage")
+        if next_stage:
+            progress_text = self.i18n.t(
+                "dialogs.profiles.relationship_progress",
+                next_stage=self.i18n.t(f"dialogs.profiles.stage_{next_stage}"),
+                progress=int(round(rel.get("stage_progress", 0.0) * 100)),
+            )
+        else:
+            progress_text = self.i18n.t("dialogs.profiles.relationship_top_stage")
+        self.relationship_label.setText(f"{summary}\n{progress_text}")
 
     def _start_create(self):
         self._creating = True
@@ -178,6 +206,9 @@ class ProfilesDialog(QDialog):
         self.profile_list.setCurrentItem(None)
         self.name_edit.clear()
         self.preferred_edit.clear()
+        self.about_edit.clear()
+        self.interests_edit.clear()
+        self.communication_edit.clear()
         self._set_combo(self.language_combo, "es")
         self._set_combo(self.style_combo, "balanced")
         self.relationship_label.setText("")
@@ -193,10 +224,18 @@ class ProfilesDialog(QDialog):
         preferred = self.preferred_edit.text().strip()
         language = self.language_combo.currentData()
         style = self.style_combo.currentData()
+        preferences = {
+            "about": self.about_edit.text(),
+            "interests": self.interests_edit.text(),
+            "communication": self.communication_edit.text(),
+        }
         try:
             if self._creating:
                 profile = self.profile_manager.create_profile(
                     name, preferred, language, style
+                )
+                self.profile_manager.update_preferences(
+                    profile["id"], **preferences
                 )
                 self._creating = False
                 self._load_profiles(select_id=profile["id"])
@@ -207,6 +246,9 @@ class ProfilesDialog(QDialog):
                     preferred_name=preferred,
                     language=language,
                     response_style=style,
+                )
+                self.profile_manager.update_preferences(
+                    self._selected_id, **preferences
                 )
                 self._load_profiles(select_id=self._selected_id)
         except ValueError:

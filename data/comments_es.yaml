@@ -64,3 +64,8 @@ random:
   - "Confío en que podrás resolverlo."
   - "A veces un descanso ayuda más que insistir."
   - "¡Ánimo!"
+app_focus_prolonged:
+  - "Llevas {minutes} minutos en {window}. Recuerda estirarte."
+  - "Mucho enfoque en {window}."
+  - "Un descanso nunca viene mal después de {minutes} minutos en {window}."
+  - "{minutes} minutos metido en {window}. Cuida tus ojos."

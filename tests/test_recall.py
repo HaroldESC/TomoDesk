@@ -7,17 +7,29 @@ from src.memory.recall import rank_episodic
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 
 
-def _item(doc_id, document, *, distance=0.0, importance=0.5, age_days=0.0, kind="event"):
+def _item(
+    doc_id,
+    document,
+    *,
+    distance=0.0,
+    importance=0.5,
+    age_days=0.0,
+    kind="event",
+    status=None,
+):
     timestamp = (NOW - timedelta(days=age_days)).isoformat()
+    metadata = {
+        "importance_score": importance,
+        "timestamp": timestamp,
+        "kind": kind,
+    }
+    if status is not None:
+        metadata["status"] = status
     return {
         "id": doc_id,
         "document": document,
         "distance": distance,
-        "metadata": {
-            "importance_score": importance,
-            "timestamp": timestamp,
-            "kind": kind,
-        },
+        "metadata": metadata,
     }
 
 
@@ -70,6 +82,20 @@ def test_proactive_boosts_goal_memories():
     proactive = rank_episodic(items, limit=2, now=NOW, purpose="proactive")
     assert [item["id"] for item in chat] == ["event", "goal"]
     assert [item["id"] for item in proactive] == ["goal", "event"]
+
+
+def test_closed_goals_are_skipped_for_proactive_recall():
+    items = [
+        _item("done", "Meta terminada: correr", distance=0.1, kind="goal", status="completed"),
+        _item("dropped", "Meta abandonada: pintar", distance=0.1, kind="goal", status="abandoned"),
+        _item("active", "Meta activa: estudiar", distance=0.3, kind="goal", status="active"),
+        _item("event", "Evento", distance=0.3, kind="event"),
+    ]
+    proactive = rank_episodic(items, limit=5, now=NOW, purpose="proactive")
+    assert [item["id"] for item in proactive] == ["active", "event"]
+
+    chat = rank_episodic(items, limit=5, now=NOW, purpose="chat")
+    assert {item["id"] for item in chat} == {"done", "dropped", "active", "event"}
 
 
 def test_limit_zero_returns_empty():

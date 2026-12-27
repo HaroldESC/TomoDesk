@@ -183,6 +183,10 @@ def test_memory_grounded_proactive_uses_llm_when_memory_exists(tmp_path):
     memory.recall_episodic.assert_called_once()
     assert memory.recall_episodic.call_args.kwargs["purpose"] == "proactive"
     prompt_builder.build_proactive_prompt.assert_called_once()
+    assert (
+        prompt_builder.build_proactive_prompt.call_args.args[0]
+        == "the user just opened PowerPoint"
+    )
     recalled = prompt_builder.build_proactive_prompt.call_args.kwargs["recalled_memories"]
     assert recalled[0]["id"] == "episodic_1"
 
@@ -342,3 +346,55 @@ def test_proactive_single_flight_ignores_concurrent_trigger(tmp_path):
     while engine._generation_is_busy() and time.time() < deadline:
         time.sleep(0.01)
     assert received == ["Primero"]
+
+
+def test_describe_trigger_is_human_readable():
+    loader = make_comment_loader(Path(tempfile.mkdtemp()))
+    policy = ProactivePolicy(make_config())
+    engine = ProactiveEngine(loader, policy, MagicMock(), make_config())
+    assert (
+        engine._describe_trigger(
+            "app_focus_prolonged", {"window": "Code", "minutes": 35}
+        )
+        == "the user has been focused on Code for 35 minutes"
+    )
+    assert engine._describe_trigger("custom_event") == "custom event"
+    assert engine._describe_trigger("app_opened", {}) == "app opened"
+
+
+def test_note_user_message_opens_quiet_window(tmp_path, memory_manager):
+    loader = make_comment_loader(tmp_path)
+    policy = ProactivePolicy(make_config())
+    engine = ProactiveEngine(loader, policy, memory_manager, make_config())
+    engine.note_user_message()
+    assert engine.handle_trigger("farewell") is None
+    decision = policy.get_stats()["last_decision"]
+    assert decision["rule"] == "recent_conversation"
+    assert decision["trigger"] == "farewell"
+
+
+def test_random_timer_starts_and_stops_input_tracker(tmp_path, memory_manager):
+    class _Tracker:
+        def __init__(self):
+            self.started = 0
+            self.stopped = 0
+
+        def start(self):
+            self.started += 1
+
+        def stop(self):
+            self.stopped += 1
+
+    config = make_config()
+    config["modes"]["proactive_comments"] = False
+    config["modes"]["comment_probability"] = 0.0
+    loader = make_comment_loader(tmp_path)
+    policy = ProactivePolicy(config)
+    tracker = _Tracker()
+    policy.set_input_tracker(tracker)
+    engine = ProactiveEngine(loader, policy, memory_manager, config)
+
+    engine.start_random_timer()
+    assert tracker.started == 1
+    engine.stop_random_timer()
+    assert tracker.stopped == 1

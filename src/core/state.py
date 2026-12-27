@@ -3,6 +3,8 @@ import threading
 import time
 from typing import Dict, Literal, Optional
 
+from src.core.relationship import stage_for
+
 logger = logging.getLogger(__name__)
 
 EventType = Literal[
@@ -18,7 +20,10 @@ EventType = Literal[
     "positive_feedback",
     "negative_feedback",
     "explicit_ignore",
+    "goal_completed",
 ]
+
+DEFAULT_CLOSENESS_DECAY_PER_DAY = 0.02
 
 
 class StateManager:
@@ -26,6 +31,8 @@ class StateManager:
         "happiness": 0.0001,
         "energy": 0.00005,
         "curiosity": 0.0002,
+        # La cercanía usa un decaimiento configurable por día con suelo
+        # (ver ``_apply_decay``); se deja aquí en 0 por compatibilidad.
         "closeness": 0.0,
         "connection": 0.00003,
     }
@@ -39,6 +46,24 @@ class StateManager:
         self._persistence = None
         self._autosave_interval = 30.0
         self._last_autosave = 0.0
+        relationship = {}
+        if isinstance(config, dict):
+            relationship = config.get("relationship") or {}
+        try:
+            decay_per_day = float(
+                relationship.get(
+                    "closeness_decay_per_day", DEFAULT_CLOSENESS_DECAY_PER_DAY
+                )
+            )
+        except (TypeError, ValueError):
+            logger.warning(
+                "Invalid relationship.closeness_decay_per_day; using default %.2f",
+                DEFAULT_CLOSENESS_DECAY_PER_DAY,
+            )
+            decay_per_day = DEFAULT_CLOSENESS_DECAY_PER_DAY
+        self._closeness_decay_per_day = max(0.0, decay_per_day)
+        # La cercanía nunca decae por debajo del valor inicial del perfil.
+        self._closeness_floor = float(self._defaults.get("closeness", 0.1))
 
     @staticmethod
     def _defaults_from_config(config: Dict) -> Dict[str, float]:
@@ -76,12 +101,13 @@ class StateManager:
     def get_prompt_instruction(self) -> str:
         state = self.get_state()
         instructions = []
+        stage = stage_for(state["closeness"])
 
-        if state["closeness"] < 0.2:
+        if stage == "new":
             instructions.append("Keep a polite and slightly formal tone. You are still getting to know the user.")
-        elif state["closeness"] < 0.5:
+        elif stage == "warming":
             instructions.append("Be friendly and warm. You are becoming comfortable with the user.")
-        elif state["closeness"] < 0.8:
+        elif stage == "close":
             instructions.append("Speak casually and warmly, like a good friend.")
         else:
             instructions.append("Speak with deep familiarity and affection, like a close companion.")
@@ -114,14 +140,27 @@ class StateManager:
     def _clamp_down(self, var: str, val: float) -> None:
         self._state[var] = max(0.0, val)
 
+    def _gain_closeness(self, delta: float, intensity: float) -> None:
+        """Suma cercanía con rendimientos decrecientes (topa en 1.0)."""
+        current = self._state["closeness"]
+        self._state["closeness"] = min(
+            1.0, current + delta * intensity * (1.0 - current)
+        )
+
+    def _lose_closeness(self, delta: float, intensity: float) -> None:
+        self._state["closeness"] = max(
+            0.0, self._state["closeness"] - delta * intensity
+        )
+
     _EVENT_HANDLERS = {
         "user_message": lambda st, i: (
             st._clamp_up("connection", st._state["connection"] + 0.01 * i),
             st._clamp_up("happiness", st._state["happiness"] + 0.005 * i),
             st._clamp_down("energy", st._state["energy"] - 0.002 * i),
+            st._gain_closeness(0.002, i),
         ),
         "long_conversation": lambda st, i: (
-            st._clamp_up("closeness", st._state["closeness"] + 0.005 * i),
+            st._gain_closeness(0.015, i),
             st._clamp_up("connection", st._state["connection"] + 0.03 * i),
             st._clamp_down("energy", st._state["energy"] - 0.01 * i),
         ),
@@ -146,25 +185,30 @@ class StateManager:
             st._clamp_up("happiness", st._state["happiness"] + 0.01 * i),
         ),
         "session_end": lambda st, i: (
-            st._clamp_up("closeness", st._state["closeness"] + 0.001 * i),
+            st._gain_closeness(0.002, i),
         ),
         "reminder_completed": lambda st, i: (
             st._clamp_up("happiness", st._state["happiness"] + 0.03 * i),
-            st._clamp_up("closeness", st._state["closeness"] + 0.002 * i),
+            st._gain_closeness(0.006, i),
         ),
         "positive_feedback": lambda st, i: (
             st._clamp_up("happiness", st._state["happiness"] + 0.05 * i),
-            st._clamp_up("closeness", st._state["closeness"] + 0.01 * i),
+            st._gain_closeness(0.02, i),
             st._clamp_up("connection", st._state["connection"] + 0.03 * i),
         ),
         "negative_feedback": lambda st, i: (
             st._clamp_down("happiness", st._state["happiness"] - 0.03 * i),
             st._clamp_down("connection", st._state["connection"] - 0.02 * i),
+            st._lose_closeness(0.01, i),
         ),
         "explicit_ignore": lambda st, i: (
             st._clamp_down("connection", st._state["connection"] - 0.05 * i),
-            st._clamp_down("closeness", st._state["closeness"] - 0.002 * i)
-            if st._state["closeness"] < 0.2 else None,
+            st._lose_closeness(0.01, i),
+        ),
+        "goal_completed": lambda st, i: (
+            st._clamp_up("happiness", st._state["happiness"] + 0.04 * i),
+            st._clamp_up("connection", st._state["connection"] + 0.02 * i),
+            st._gain_closeness(0.015, i),
         ),
     }
 
@@ -202,6 +246,16 @@ class StateManager:
                 if rate > 0:
                     decay = rate * elapsed
                     self._state[var] = max(0.0, self._state[var] - decay)
+
+            # La cercanía decae a un ritmo diario configurable y nunca por
+            # debajo del valor inicial del perfil.
+            if self._closeness_decay_per_day > 0:
+                current = self._state["closeness"]
+                if current > self._closeness_floor:
+                    decay = (self._closeness_decay_per_day / 86400.0) * elapsed
+                    self._state["closeness"] = max(
+                        self._closeness_floor, current - decay
+                    )
 
     def save_to_preferences(self, memory_manager) -> None:
         """Persiste los cinco valores del perfil activo en una sola fila."""

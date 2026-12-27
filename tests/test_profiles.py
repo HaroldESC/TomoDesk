@@ -177,6 +177,95 @@ class TestProfileCrud:
         assert profiles.delete_profile("no-existe") is False
 
 
+class TestProfilePreferences:
+    def test_defaults_are_empty(self, env):
+        profiles, *_ = env
+        empty = {"about": "", "interests": "", "communication": ""}
+        assert profiles.get_preferences(DEFAULT_PROFILE_ID) == empty
+        profile = profiles.get_profile(DEFAULT_PROFILE_ID)
+        assert profile is not None
+        assert profile["preferences"] == empty
+        assert profiles.list_profiles()[0]["preferences"] == empty
+
+    def test_update_get_and_lists(self, env):
+        profiles, *_ = env
+        updated = profiles.update_preferences(
+            DEFAULT_PROFILE_ID,
+            about="  Le gusta la astronomía  ",
+            interests="Python",
+            communication="Usa un tono cercano",
+        )
+        expected = {
+            "about": "Le gusta la astronomía",
+            "interests": "Python",
+            "communication": "Usa un tono cercano",
+        }
+        assert updated == expected
+        assert profiles.get_preferences(DEFAULT_PROFILE_ID) == expected
+        assert profiles.get_profile(DEFAULT_PROFILE_ID)["preferences"] == expected
+        assert profiles.list_profiles()[0]["preferences"] == expected
+        assert profiles.get_preferences("otro") == {
+            "about": "",
+            "interests": "",
+            "communication": "",
+        }
+
+    def test_unknown_key_and_missing_profile(self, env):
+        profiles, *_ = env
+        with pytest.raises(ValueError):
+            profiles.update_preferences(DEFAULT_PROFILE_ID, nickname="x")
+        assert profiles.update_preferences("no-existe", about="x") is None
+
+    def test_truncates_and_clears_rows(self, env):
+        profiles, memory, state, db, chroma = env
+        updated = profiles.update_preferences(
+            DEFAULT_PROFILE_ID,
+            about="  " + ("a" * 600),
+            interests="  " + ("b" * 400),
+            communication="  " + ("c" * 400),
+        )
+        assert updated["about"] == "a" * 500
+        assert updated["interests"] == "b" * 300
+        assert updated["communication"] == "c" * 300
+
+        cleared = profiles.update_preferences(
+            DEFAULT_PROFILE_ID, about="   ", interests="", communication=""
+        )
+        assert cleared == {"about": "", "interests": "", "communication": ""}
+        assert db.execute(
+            "SELECT COUNT(*) AS c FROM user_preferences WHERE user_id = ? "
+            "AND key IN ('about', 'interests', 'communication')",
+            (DEFAULT_PROFILE_ID,),
+        ).fetchone()["c"] == 0
+
+    def test_preferences_are_isolated_and_ignore_active_profile(self, env):
+        profiles, memory, *_ = env
+        other = profiles.create_profile("Otra")
+        profiles.update_preferences(DEFAULT_PROFILE_ID, about="Default")
+        # El perfil inactivo se edita por id explícito.
+        profiles.update_preferences(other["id"], about="Otra", interests="Música")
+        assert profiles.get_preferences(other["id"]) == {
+            "about": "Otra",
+            "interests": "Música",
+            "communication": "",
+        }
+
+        profiles.switch_profile(other["id"])
+        assert profiles.get_preferences(other["id"])["about"] == "Otra"
+        assert memory.get_user_preference("about") == "Otra"
+        profiles.update_preferences(DEFAULT_PROFILE_ID, interests="Cine")
+        assert profiles.get_preferences(DEFAULT_PROFILE_ID)["about"] == "Default"
+        assert profiles.get_preferences(DEFAULT_PROFILE_ID)["interests"] == "Cine"
+
+        profiles.switch_profile(DEFAULT_PROFILE_ID)
+        assert profiles.get_preferences(DEFAULT_PROFILE_ID) == {
+            "about": "Default",
+            "interests": "Cine",
+            "communication": "",
+        }
+        assert profiles.get_preferences(other["id"])["interests"] == "Música"
+
+
 class TestProfileSwitchingAndIsolation:
     def test_switch_saves_restores_and_isolates_memory(self, env):
         profiles, memory, state, db, chroma = env

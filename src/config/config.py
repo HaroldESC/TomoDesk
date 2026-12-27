@@ -50,11 +50,17 @@ _NESTED_DEFAULTS: dict[str, dict] = {
         "name": "Tomo",
         "traits": "friendly, curious, helpful",
     },
+    "relationship": {
+        "closeness_decay_per_day": 0.02,
+    },
     "modes": {
         "comment_probability": 0.1,
         "max_comments_per_hour": 2,
         "proactive_comments": False,
         "proactive_cooldown_seconds": 1800,
+        "proactive_idle_minutes": 10,
+        "proactive_quiet_minutes": 2,
+        "proactive_prolonged_context_minutes": 30,
     },
     "context": {
         "directory": "data/context_packs",

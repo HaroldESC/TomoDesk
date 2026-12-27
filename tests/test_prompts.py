@@ -297,6 +297,89 @@ def test_build_messages_includes_profile_block(config, mock_context_builder, moc
     assert "Preferred response style: concise" in system
 
 
+def test_build_messages_includes_profile_preferences(
+    config, mock_context_builder, mock_memory_manager
+):
+    profile_manager = MagicMock()
+    profile_manager.get_active_user_id.return_value = "u1"
+    profile_manager.get_profile.return_value = {
+        "id": "u1",
+        "display_name": "Ana",
+        "preferred_name": "Anita",
+        "language": "en",
+        "response_style": "concise",
+        "preferences": {
+            "about": "Works as a teacher",
+            "interests": "",
+            "communication": "Keep it warm",
+        },
+    }
+    builder = PromptBuilder(
+        config, mock_context_builder, mock_memory_manager,
+        profile_manager=profile_manager,
+    )
+    system = builder.build_messages("Hello")[0]["content"]
+    assert "[User preferences]" in system
+    assert "About the user: Works as a teacher" in system
+    assert "Interests:" not in system
+    assert "How to treat the user: Keep it warm" in system
+
+
+def test_build_proactive_prompt_includes_profile_preferences(
+    config, mock_context_builder, mock_memory_manager
+):
+    profile_manager = MagicMock()
+    profile_manager.get_active_user_id.return_value = "u1"
+    profile_manager.get_profile.return_value = {
+        "id": "u1",
+        "display_name": "Ana",
+        "preferred_name": "Anita",
+        "language": "en",
+        "response_style": "balanced",
+        "preferences": {
+            "about": "",
+            "interests": "Chess",
+            "communication": "",
+        },
+    }
+    builder = PromptBuilder(
+        config, mock_context_builder, mock_memory_manager,
+        profile_manager=profile_manager,
+    )
+    system = builder.build_proactive_prompt("app_opened")[0]["content"]
+    assert "[User preferences]" in system
+    assert "Interests: Chess" in system
+    assert "About the user:" not in system
+    assert "How to treat the user:" not in system
+
+
+def test_profile_preferences_section_omitted_when_empty(
+    config, mock_context_builder, mock_memory_manager
+):
+    profile_manager = MagicMock()
+    profile_manager.get_active_user_id.return_value = "u1"
+    profile_manager.get_profile.return_value = {
+        "id": "u1",
+        "display_name": "Ana",
+        "preferred_name": "Anita",
+        "language": "en",
+        "response_style": "concise",
+        "preferences": {
+            "about": "",
+            "interests": "   ",
+            "communication": "",
+        },
+    }
+    builder = PromptBuilder(
+        config, mock_context_builder, mock_memory_manager,
+        profile_manager=profile_manager,
+    )
+    assert "[User preferences]" not in builder.build_messages("Hello")[0]["content"]
+    assert "[User preferences]" not in (
+        builder.build_proactive_prompt("app_opened")[0]["content"]
+    )
+
+
 def test_build_messages_profile_errors_are_ignored(config, mock_context_builder, mock_memory_manager):
     profile_manager = MagicMock()
     profile_manager.get_profile.side_effect = RuntimeError("boom")
@@ -351,3 +434,57 @@ def test_build_messages_respects_memory_policy_toggles(config, mock_context_buil
     mock_memory_manager.query_episodic.assert_not_called()
     mock_memory_manager.query_memories.assert_not_called()
     mock_memory_manager.search_notes_semantic.assert_not_called()
+
+
+def test_build_messages_includes_active_goals(
+    config, mock_context_builder, mock_memory_manager
+):
+    mock_memory_manager.list_goals.return_value = [
+        {"id": 1, "summary": "Aprender guitarra", "status": "active"},
+        {"id": 2, "summary": "Terminar el proyecto", "status": "active"},
+    ]
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    system = builder.build_messages("Hello")[0]["content"]
+    assert "[Active Goals]" in system
+    assert "- Aprender guitarra" in system
+    assert "- Terminar el proyecto" in system
+    mock_memory_manager.list_goals.assert_called_once_with(status="active", limit=5)
+
+
+def test_build_proactive_prompt_includes_active_goals(
+    config, mock_context_builder, mock_memory_manager
+):
+    mock_memory_manager.list_goals.return_value = [
+        {"id": 1, "summary": "Correr una maratón", "status": "active"}
+    ]
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    system = builder.build_proactive_prompt("app_opened")[0]["content"]
+    assert "[Active Goals]" in system
+    assert "- Correr una maratón" in system
+
+
+def test_active_goals_section_caps_and_skips_empty(
+    config, mock_context_builder, mock_memory_manager
+):
+    mock_memory_manager.list_goals.return_value = [
+        {"id": 1, "summary": "   "},
+        "not-a-dict",
+        {"id": 2, "summary": "Meta válida"},
+    ]
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    system = builder.build_messages("Hello")[0]["content"]
+    assert "[Active Goals]" in system
+    assert system.count("\n- ") == 1
+    assert "- Meta válida" in system
+    assert "not-a-dict" not in system
+
+
+def test_active_goals_section_omitted_when_empty_or_error(
+    config, mock_context_builder, mock_memory_manager
+):
+    mock_memory_manager.list_goals.return_value = []
+    builder = PromptBuilder(config, mock_context_builder, mock_memory_manager)
+    assert "[Active Goals]" not in builder.build_messages("Hello")[0]["content"]
+
+    mock_memory_manager.list_goals.side_effect = RuntimeError("db down")
+    assert "[Active Goals]" not in builder.build_messages("Hello")[0]["content"]

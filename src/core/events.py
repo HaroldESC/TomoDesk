@@ -15,6 +15,15 @@ def _get_idle_time_ms() -> int:
     return get_platform().get_idle_time_ms()
 
 
+def _minutes_to_seconds(value, default_minutes: float) -> float:
+    """Convierte minutos de config a segundos; valores inválidos usan el default."""
+    try:
+        minutes = float(value)
+    except (TypeError, ValueError):
+        minutes = float(default_minutes)
+    return max(0.0, minutes) * 60.0
+
+
 def _cpu_percent() -> float:
     """CPU percentage; 0.0 when psutil is missing (never raises)."""
     try:
@@ -105,8 +114,18 @@ class EventMonitor:
         self._thread: threading.Thread | None = None
         self._latest_snapshot: Dict | None = None
         self._lock = Lock()
+        modes = config.get("modes", {}) if isinstance(config, dict) else {}
+        self._idle_threshold_seconds = _minutes_to_seconds(
+            modes.get("proactive_idle_minutes", 10), 10
+        )
+        self._prolonged_context_seconds = _minutes_to_seconds(
+            modes.get("proactive_prolonged_context_minutes", 30), 30
+        )
         self._last_window = None
         self._last_activity_time = time.time()
+        self._dwell_window: str | None = None
+        self._dwell_started_at: float | None = None
+        self._prolonged_context_signaled = False
         self._window_open_times: Dict[str, float] = {}
         self._app_switch_count = 0
         self._app_switch_window_start = time.time()
@@ -208,8 +227,37 @@ class EventMonitor:
             if len(self._first_app_today) <= 5:
                 self._trigger_callback("first_app_of_day", {"window": current_window})
 
+        # --- Prolonged focus on the same window ---
+        if current_window != "Unknown":
+            if current_window != self._dwell_window:
+                self._dwell_window = current_window
+                self._dwell_started_at = current_time
+                self._prolonged_context_signaled = False
+            if (
+                self._prolonged_context_seconds > 0
+                and not self._prolonged_context_signaled
+                and self._dwell_started_at is not None
+            ):
+                dwell_seconds = current_time - self._dwell_started_at
+                if dwell_seconds >= self._prolonged_context_seconds:
+                    self._trigger_callback(
+                        "app_focus_prolonged",
+                        {
+                            "window": current_window,
+                            "minutes": int(dwell_seconds // 60),
+                        },
+                    )
+                    self._prolonged_context_signaled = True
+        else:
+            self._dwell_window = None
+            self._dwell_started_at = None
+            self._prolonged_context_signaled = False
+
         # --- Idle thresholds ---
-        if idle_seconds > 600 and self._last_activity_time is not None:
+        if (
+            idle_seconds > self._idle_threshold_seconds
+            and self._last_activity_time is not None
+        ):
             if self._state_manager:
                 self._state_manager.update("idle", intensity=min(1.0, idle_seconds / 3600))
             self._trigger_callback("idle_long", {"idle_minutes": int(idle_seconds / 60)})

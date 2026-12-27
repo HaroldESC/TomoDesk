@@ -1135,6 +1135,34 @@ class SettingsDialog(QDialog):
             self.i18n.t("dialogs.settings.tip_prob_spin")
         )
 
+        self.idle_spin = QSpinBox()
+        self.idle_spin.setRange(1, 120)
+        self.idle_spin.setSuffix(" min")
+        self.idle_spin.setValue(int(modes.get("proactive_idle_minutes", 10)))
+        self.idle_spin.setToolTip(
+            self.i18n.t("dialogs.settings.tip_idle_spin")
+        )
+        self._add_row(
+            layout,
+            self.i18n.t("dialogs.settings.idle_minutes_label"),
+            self.idle_spin,
+            aliases=("idle", "inactividad", "inactivo"),
+        )
+
+        self.quiet_spin = QSpinBox()
+        self.quiet_spin.setRange(0, 120)
+        self.quiet_spin.setSuffix(" min")
+        self.quiet_spin.setValue(int(modes.get("proactive_quiet_minutes", 2)))
+        self.quiet_spin.setToolTip(
+            self.i18n.t("dialogs.settings.tip_quiet_spin")
+        )
+        self._add_row(
+            layout,
+            self.i18n.t("dialogs.settings.quiet_minutes_label"),
+            self.quiet_spin,
+            aliases=("quiet", "silencio", "pausa"),
+        )
+
     def _build_behavior_sleep(self, layout):
         ui = self.config.get("ui", {})
 
@@ -2072,6 +2100,8 @@ class SettingsDialog(QDialog):
         modes["proactive_cooldown_seconds"] = self.cooldown_spin.value()
         modes["max_comments_per_hour"] = self.max_spin.value()
         modes["comment_probability"] = self.prob_spin.value() / 100.0
+        modes["proactive_idle_minutes"] = self.idle_spin.value()
+        modes["proactive_quiet_minutes"] = self.quiet_spin.value()
 
         ui = self.config.setdefault("ui", {})
         ui["sleep_low_energy_enabled"] = self.sleep_low_energy_cb.isChecked()

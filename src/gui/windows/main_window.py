@@ -487,6 +487,8 @@ class MainWindow(QMainWindow):
             return None
 
     def _handle_chat(self, text: str):
+        if self.proactive_engine:
+            self.proactive_engine.note_user_message()
         if self.overlay:
             self.overlay.show_bubble_thinking()
 

@@ -12,11 +12,18 @@ import threading
 import uuid
 from typing import Any, Dict, List
 
+from src.core.relationship import stage_for, stage_info
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROFILE_ID = "default"
 ACTIVE_USER_KEY = "active_user_id"
 VALID_RESPONSE_STYLES = ("concise", "balanced", "detailed")
+PREFERENCE_LIMITS: Dict[str, int] = {
+    "about": 500,
+    "interests": 300,
+    "communication": 300,
+}
 
 
 class ProfileManager:
@@ -71,6 +78,7 @@ class ProfileManager:
 
     def _with_relationship(self, profile: Dict[str, Any]) -> Dict[str, Any]:
         uid = profile["id"]
+        profile["preferences"] = self.get_preferences(uid)
         state_row = self._db.execute(
             "SELECT happiness, energy, curiosity, closeness, connection "
             "FROM user_state WHERE user_id = ?",
@@ -87,16 +95,64 @@ class ProfileManager:
             "FROM interaction_log WHERE user_id = ?",
             (uid,),
         ).fetchone()
+        info = stage_info(closeness)
         relationship = {
             "closeness": closeness,
             "connection": connection,
             "stage": self._relationship_stage(closeness),
+            "next_stage": info.next_stage,
+            "next_threshold": info.next_threshold,
+            "stage_progress": info.progress,
             "interaction_count": int(stats["n"] or 0) if stats else 0,
             "first_interaction_at": stats["first_at"] if stats else None,
             "last_interaction_at": stats["last_at"] if stats else None,
         }
         profile["relationship"] = relationship
         return profile
+
+    # ── Per-profile preferences ────────────────────────────────────────
+
+    def get_preferences(self, user_id: str) -> Dict[str, str]:
+        """Devuelve las preferencias del perfil indicado con las claves siempre presentes."""
+        preferences: Dict[str, str] = {key: "" for key in PREFERENCE_LIMITS}
+        rows = self._db.execute(
+            "SELECT key, value FROM user_preferences WHERE user_id = ?",
+            (user_id,),
+        ).fetchall()
+        for row in rows:
+            key = row["key"]
+            if key in preferences:
+                preferences[key] = row["value"] or ""
+        return preferences
+
+    def update_preferences(
+        self, user_id: str, **fields
+    ) -> Dict[str, str] | None:
+        """Guarda las preferencias editables de un perfil; devuelve None si no existe."""
+        unknown = sorted(key for key in fields if key not in PREFERENCE_LIMITS)
+        if unknown:
+            raise ValueError(f"Unknown preference key(s): {', '.join(unknown)}")
+        if self.get_profile(user_id) is None:
+            return None
+        with self._lock:
+            for key, raw in fields.items():
+                text = "" if raw is None else str(raw)
+                value = text.strip()[: PREFERENCE_LIMITS[key]]
+                if value:
+                    self._db.execute(
+                        "INSERT INTO user_preferences (user_id, key, value) "
+                        "VALUES (?, ?, ?) "
+                        "ON CONFLICT(user_id, key) DO UPDATE SET "
+                        "value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                        (user_id, key, value),
+                    )
+                else:
+                    self._db.execute(
+                        "DELETE FROM user_preferences WHERE user_id = ? AND key = ?",
+                        (user_id, key),
+                    )
+            self._db.commit()
+        return self.get_preferences(user_id)
 
     @staticmethod
     def _safe_float(value, fallback: float) -> float:
@@ -107,13 +163,7 @@ class ProfileManager:
 
     @staticmethod
     def _relationship_stage(closeness: float) -> str:
-        if closeness < 0.2:
-            return "new"
-        if closeness < 0.5:
-            return "warming"
-        if closeness < 0.8:
-            return "close"
-        return "trusted"
+        return stage_for(closeness)
 
     def create_profile(
         self,

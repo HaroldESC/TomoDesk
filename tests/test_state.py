@@ -51,21 +51,49 @@ def test_negative_feedback(state_manager):
     state_manager.update("negative_feedback")
     state = state_manager.get_state()
     assert state["happiness"] < 0.5
-    assert state["closeness"] >= initial_closeness
+    assert state["closeness"] < initial_closeness
+    assert state["closeness"] >= 0.0
 
 
-def test_explicit_ignore_at_low_closeness(state_manager):
+def test_explicit_ignore_reduces_closeness_at_any_level(state_manager):
     state_manager._state["closeness"] = 0.1
     state_manager.update("explicit_ignore", intensity=1.0)
-    state = state_manager.get_state()
-    assert state["closeness"] < 0.1
+    assert state_manager.get_state()["closeness"] == pytest.approx(0.09)
 
-
-def test_explicit_ignore_at_high_closeness(state_manager):
     state_manager._state["closeness"] = 0.8
     state_manager.update("explicit_ignore", intensity=1.0)
-    state = state_manager.get_state()
-    assert state["closeness"] == 0.8
+    assert state_manager.get_state()["closeness"] == pytest.approx(0.79)
+
+
+def test_closeness_gains_diminish_as_closeness_grows(state_manager):
+    state_manager._state["closeness"] = 0.2
+    state_manager.update("positive_feedback")
+    low_gain = state_manager.get_state()["closeness"] - 0.2
+
+    state_manager._state["closeness"] = 0.8
+    state_manager.update("positive_feedback")
+    high_gain = state_manager.get_state()["closeness"] - 0.8
+
+    assert low_gain > 0
+    assert high_gain > 0
+    assert low_gain > high_gain
+
+
+def test_closeness_never_exceeds_one(state_manager):
+    state_manager._state["closeness"] = 0.999
+    for _ in range(20):
+        state_manager.update("positive_feedback")
+    assert state_manager.get_state()["closeness"] <= 1.0
+    assert state_manager.get_state()["closeness"] > 0.999
+
+
+def test_goal_completed_improves_closeness_and_happiness(state_manager):
+    before = state_manager.get_state()
+    state_manager.update("goal_completed")
+    after = state_manager.get_state()
+    assert after["closeness"] > before["closeness"]
+    assert after["happiness"] > before["happiness"]
+    assert after["connection"] > before["connection"]
 
 
 def test_clamping(state_manager):
@@ -86,7 +114,42 @@ def test_decay(state_manager):
     state_manager._last_update = time.time() - 3600
     state = state_manager.get_state()
     assert state["energy"] < initial_state["energy"]
+    # La cercanía ya está en su suelo (initial_closeness) y no baja de ahí.
     assert state["closeness"] == initial_state["closeness"]
+
+
+def test_closeness_decays_per_day_while_app_open(state_manager):
+    state_manager._state["closeness"] = 0.5
+    state_manager._last_update = time.time() - 86400
+    state = state_manager.get_state()
+    assert state["closeness"] == pytest.approx(0.48, abs=0.001)
+
+
+def test_closeness_decay_respects_initial_floor(state_manager):
+    state_manager._state["closeness"] = 0.3
+    state_manager._last_update = time.time() - 86400 * 30
+    state = state_manager.get_state()
+    assert state["closeness"] == pytest.approx(0.1)
+
+
+def test_closeness_decay_can_be_disabled():
+    config = {
+        "personality": {"initial_closeness": 0.1},
+        "relationship": {"closeness_decay_per_day": 0},
+    }
+    manager = StateManager(config)
+    manager._state["closeness"] = 0.5
+    manager._last_update = time.time() - 86400 * 10
+    assert manager.get_state()["closeness"] == pytest.approx(0.5)
+
+
+def test_invalid_closeness_decay_uses_default():
+    config = {
+        "personality": {"initial_closeness": 0.1},
+        "relationship": {"closeness_decay_per_day": "abc"},
+    }
+    manager = StateManager(config)
+    assert manager._closeness_decay_per_day == pytest.approx(0.02)
 
 
 def test_prompt_instruction(state_manager):
@@ -113,7 +176,7 @@ def test_save_and_load_preferences(state_manager, memory_manager):
     new_manager = StateManager(config)
     assert new_manager.get_state()["closeness"] == 0.1
     new_manager.load_from_preferences(memory_manager)
-    assert new_manager.get_state()["closeness"] == 0.42
+    assert new_manager.get_state()["closeness"] == pytest.approx(0.42, abs=1e-5)
 
 
 def test_load_restores_all_fields_without_offline_decay(state_manager, memory_manager):

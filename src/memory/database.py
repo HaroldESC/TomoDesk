@@ -58,7 +58,9 @@ _CREATE_TABLES_SQL = [
         importance_score REAL DEFAULT 0.5,
         source TEXT DEFAULT 'manual',
         chroma_id TEXT,
-        kind TEXT NOT NULL DEFAULT 'event'
+        kind TEXT NOT NULL DEFAULT 'event',
+        status TEXT NOT NULL DEFAULT 'active',
+        closed_at TIMESTAMP
     )
     """,
     """
@@ -165,6 +167,10 @@ class DatabaseManager:
         """
         self._add_column_if_missing("episodic_log", "chroma_id", "TEXT")
         self._add_column_if_missing("episodic_log", "kind", "TEXT NOT NULL DEFAULT 'event'")
+        self._add_column_if_missing(
+            "episodic_log", "status", "TEXT NOT NULL DEFAULT 'active'"
+        )
+        self._add_column_if_missing("episodic_log", "closed_at", "TIMESTAMP")
         for table in _USER_SCOPED_TABLES:
             self._add_column_if_missing(
                 table, "user_id", "TEXT NOT NULL DEFAULT 'default'"

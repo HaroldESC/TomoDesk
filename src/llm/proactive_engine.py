@@ -9,6 +9,32 @@ from src.llm.proactive_policy import ProactivePolicy
 
 logger = logging.getLogger(__name__)
 
+_TRIGGER_DESCRIPTIONS = {
+    "session_start": "the application session just started",
+    "session_return": "the user just returned after being idle",
+    "idle_long": "the user has been idle for {idle_minutes} minutes",
+    "app_opened": "the user just opened {window}",
+    "app_closed_after_long": (
+        "the user had {window} open for {duration_minutes} minutes"
+    ),
+    "app_switching_frequent": (
+        "the user is switching windows very frequently ({count} switches)"
+    ),
+    "first_app_of_day": "the user opened {window} for the first time today",
+    "music_detected": "the user is listening to music in {window}",
+    "coding_detected": "the user is coding in {window}",
+    "late_night": "it is late at night ({hour}:00)",
+    "system_resources": (
+        "system usage is high (CPU {cpu}%, RAM {ram}%) with {window} open"
+    ),
+    "app_focus_prolonged": (
+        "the user has been focused on {window} for {minutes} minutes"
+    ),
+    "random": "a random moment to check in with the user",
+    "greeting": "the user greeted you",
+    "farewell": "the user is saying goodbye",
+}
+
 
 class ProactiveEngine:
     def __init__(
@@ -40,12 +66,39 @@ class ProactiveEngine:
     def set_delivery_callback(self, callback):
         self._on_comment_callback = callback
 
+    def note_user_message(self) -> None:
+        """Registra actividad del usuario para la regla de conversación reciente."""
+        note = getattr(self.policy, "note_user_message", None)
+        if callable(note):
+            note()
+
+    def _describe_trigger(self, trigger_type: str, context: Dict = None) -> str:
+        """Traduce un disparador interno a una frase legible para el LLM."""
+        template = _TRIGGER_DESCRIPTIONS.get(trigger_type)
+        if template is None:
+            return trigger_type.replace("_", " ")
+        values = {
+            str(key): str(value)
+            for key, value in (context or {}).items()
+            if value is not None
+        }
+        try:
+            return template.format(**values)
+        except (KeyError, IndexError, ValueError):
+            return trigger_type.replace("_", " ")
+
     def handle_trigger(
         self, trigger_type: str, context: Dict = None
     ) -> Optional[str]:
         logger.debug("handle_trigger called: type=%s", trigger_type)
-        if not self.policy.can_comment(trigger_type):
-            logger.debug("Trigger '%s' suppressed by policy", trigger_type)
+        decision = self.policy.evaluate(trigger_type)
+        if not decision.allowed:
+            logger.debug(
+                "Trigger '%s' suppressed by policy (%s %s)",
+                trigger_type,
+                decision.rule,
+                decision.detail,
+            )
             return None
 
         if self._can_generate_with_memory():
@@ -113,7 +166,7 @@ class ProactiveEngine:
             if self.state_manager is not None:
                 emotional_state = self.state_manager.get_state()
             prompt = self.prompt_builder.build_proactive_prompt(
-                trigger_type,
+                self._describe_trigger(trigger_type, context),
                 emotional_state=emotional_state,
                 state_manager=self.state_manager,
                 recalled_memories=memories,
@@ -225,6 +278,12 @@ class ProactiveEngine:
     def start_random_timer(self) -> None:
         self._running = True
         self._stop_event.clear()
+        tracker = getattr(self.policy, "input_tracker", None)
+        if tracker is not None:
+            try:
+                tracker.start()
+            except Exception:
+                logger.debug("Could not start input activity tracker", exc_info=True)
         self._random_timer_thread = threading.Thread(
             target=self._random_loop, daemon=True
         )
@@ -236,6 +295,12 @@ class ProactiveEngine:
         self._stop_event.set()
         if self._random_timer_thread:
             self._random_timer_thread.join(timeout=1)
+        tracker = getattr(self.policy, "input_tracker", None)
+        if tracker is not None:
+            try:
+                tracker.stop()
+            except Exception:
+                logger.debug("Could not stop input activity tracker", exc_info=True)
         logger.info("Random comment timer stopped")
 
     def _random_loop(self) -> None:

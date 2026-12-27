@@ -17,6 +17,27 @@ target tier, not a hard commitment:
 
 ## Released
 
+### v1.12.0
+
+- Per-profile preferences (`about`, `interests`, `communication`) editable in
+  the profile dialog, stored per explicit profile id and injected into chat and
+  proactive prompts as `[User preferences]` only when non-empty.
+- Revised relationship model: stages (`new` / `warming` / `close` / `trusted`),
+  diminishing closeness gains, negative feedback and explicit ignore reduce
+  closeness at any level, configurable decay (0.02/day while the app is open)
+  floored at `personality.initial_closeness`, `goal_completed` state event, and
+  stage progress shown in the profile dialog and `/mood`.
+- Session goals via `/goal list|add|done|drop` on episodic entries with
+  `status` / `closed_at` migration and Chroma metadata sync; active goals are
+  injected as `[Active Goals]`, closed goals are excluded from proactive recall
+  and only active goals receive the proactive boost.
+- Traceable proactive policy: named decisions and debug traces, Focus/DND
+  precedence over `session_start`, typing detection (`InputActivityTracker`),
+  recent-conversation quiet window, configurable idle and prolonged-context
+  thresholds, `app_focus_prolonged` trigger with canned phrases, human-readable
+  trigger descriptions for the LLM and `/proactive` status with the last
+  decision.
+
 ### v1.11.0
 
 - Local switchable user profiles in SQLite with isolated notes, reminders,
@@ -320,28 +341,10 @@ target tier, not a hard commitment:
 
 ### Memory, emotions and relationship
 
-- Revise the affection/closeness model (stages, progression, decay). The full
-  emotional vector is now persisted per profile, but the relationship model
-  itself is still the original one. — **Next**
-- Use per-profile preferences in prompts and expose them in the profile
-  dialog; the `user_preferences` storage exists (v1.11.0) but nothing reads it
-  yet. — **Next**
-- Add session-level goal tracking on top of typed `goal` episodic entries;
-  recall ranking and proactive memory grounding shipped in v1.11.0, but goals
-  are plain memories without a lifecycle. — **Next**
 - Make emotions fully optional, including a no-AI mode for the companion. — **Later**
 
 ### Proactivity, triggers and environmental awareness
 
-- Refine the intervention policy ("policy engine") with simple, explainable
-  rules first: do not speak while the user is actively typing or spoke less
-  than X minutes ago; speak on idle > Y minutes, on a prolonged context change,
-  or when explicitly called. Cooldown, max-per-hour, random probability and
-  Focus/DND already gate the triggers; there is no typing detection, the idle
-  threshold is hardcoded to 10 minutes, and the rules are not named or traced.
-  Since v1.11.0 the LLM generates proactive comments when relevant recalled
-  memories exist (canned pack phrases remain the fallback), but there is still
-  no typing detection and the policy only gates *when*. — **Next**
 - Improve application detection and per-app comments by feeding the model a
   narrow, well-defined context (visible/taskbar apps, active window, session
   duration). The prompt already receives time of day, active window, idle

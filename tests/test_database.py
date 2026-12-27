@@ -90,6 +90,64 @@ def test_insert_and_read_episodic_log(mem):
     assert match[0]["source"] == "manual"
 
 
+class TestGoals:
+    def test_add_and_list_goals(self, mem):
+        first = mem.add_goal("Aprender guitarra")
+        second = mem.add_goal("Terminar el proyecto")
+        objectives = mem.list_goals()
+        assert [g["id"] for g in objectives] == [second, first]
+        assert all(g["kind"] == "goal" for g in objectives)
+        assert all(g["status"] == "active" for g in objectives)
+        assert objectives[0]["summary"] == "Terminar el proyecto"
+        assert objectives[0]["closed_at"] is None
+        assert mem.get_goal(first)["summary"] == "Aprender guitarra"
+
+    def test_add_goal_rejects_empty_summary(self, mem):
+        with pytest.raises(ValueError):
+            mem.add_goal("   ")
+
+    def test_set_goal_status_updates_sqlite_and_chroma(self, mem):
+        goal_id = mem.add_goal("Leer un libro")
+        assert mem.set_goal_status(goal_id, "completed") is True
+
+        goal = mem.get_goal(goal_id)
+        assert goal["status"] == "completed"
+        assert goal["closed_at"] is not None
+
+        chroma_docs = mem._chroma.get_all("episodic_memory")
+        stored = [d for d in chroma_docs if d["id"] == goal["chroma_id"]]
+        assert stored and stored[0]["metadata"]["status"] == "completed"
+
+        assert mem.list_goals(status="completed")[0]["id"] == goal_id
+        assert mem.list_goals(status="active") == []
+
+    def test_set_goal_status_can_reopen(self, mem):
+        goal_id = mem.add_goal("Volver al gimnasio")
+        mem.set_goal_status(goal_id, "abandoned")
+        assert mem.set_goal_status(goal_id, "active") is True
+        goal = mem.get_goal(goal_id)
+        assert goal["status"] == "active"
+        assert goal["closed_at"] is None
+
+    def test_set_goal_status_validation_and_ownership(self, mem):
+        goal_id = mem.add_goal("Meta")
+        with pytest.raises(ValueError):
+            mem.set_goal_status(goal_id, "unknown")
+        assert mem.set_goal_status(99999, "completed") is False
+
+        other_goal = mem.add_goal("Meta ajena", user_id="other-user")
+        assert mem.set_goal_status(other_goal, "completed") is False
+
+    def test_goals_are_scoped_per_profile_and_deleted_with_it(self, mem):
+        default_goal = mem.add_goal("Meta default")
+        other_goal = mem.add_goal("Meta otra", user_id="otro")
+        assert [g["id"] for g in mem.list_goals()] == [default_goal]
+        assert [g["id"] for g in mem.list_goals(user_id="otro")] == [other_goal]
+
+        mem.delete_user_data("otro")
+        assert mem.list_goals(user_id="otro") == []
+
+
 class TestBatchInteractionLog:
     def test_batch_empty(self, mem):
         mem.log_interactions_batch([])

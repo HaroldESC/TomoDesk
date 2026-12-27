@@ -100,13 +100,20 @@ def rank_episodic(
             importance = 0.5
         importance = min(1.0, max(0.0, importance))
 
+        is_goal = metadata.get("kind") == "goal"
+        goal_status = metadata.get("status", "active")
+        if purpose == "proactive" and is_goal and goal_status != "active":
+            # Las metas completadas o abandonadas no deben motivar comentarios
+            # proactivos; siguen disponibles como recuerdo en el chat.
+            continue
+
         recency = _recency(metadata.get("timestamp"), now)
         score = (
             SEMANTIC_WEIGHT * similarity
             + IMPORTANCE_WEIGHT * importance
             + RECENCY_WEIGHT * recency
         )
-        if purpose == "proactive" and metadata.get("kind") == "goal":
+        if purpose == "proactive" and is_goal:
             score += GOAL_BOOST
 
         enriched = dict(item)

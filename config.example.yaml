@@ -35,6 +35,9 @@ modes:
   max_comments_per_hour: 2
   proactive_comments: false
   proactive_cooldown_seconds: 1800
+  proactive_idle_minutes: 10
+  proactive_quiet_minutes: 2
+  proactive_prolonged_context_minutes: 30
 paths:
   comments_yaml: data/comments_en.yaml
   locales: data/locales
@@ -46,6 +49,10 @@ personality:
   initial_happiness: 0.62
   name: Tomo
   traits: friendly, curious, helpful
+relationship:
+  # Decaimiento de la cercanía por día con la app abierta (0 lo desactiva).
+  # Nunca baja de personality.initial_closeness.
+  closeness_decay_per_day: 0.02
 personality_packs:
   active_pack: Default
   directory: data/personality_packs
